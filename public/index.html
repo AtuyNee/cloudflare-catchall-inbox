@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Catch-all Inbox</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div><h1>Catch-all Inbox</h1><p id="domain-label">example.com</p></div>
+      <button id="logout" class="ghost hidden">Sign out</button>
+    </header>
+
+    <section id="login-view" class="card login">
+      <h2>Sign in with a token</h2>
+      <p>The token is kept only in this tab’s sessionStorage. Do not share an admin token with friends or AI agents; create separate scoped, alias-limited tokens instead.</p>
+      <form id="login-form">
+        <label for="token">Access tokens</label>
+        <input id="token" type="password" autocomplete="current-password" required placeholder="inbox_…">
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="login-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="app-view" class="hidden">
+      <div class="toolbar card">
+        <input id="search" type="search" placeholder="Search subject, sender, alias, body…">
+        <input id="receiver" type="search" placeholder="Exact alias, e.g. service@example.com">
+        <button id="refresh">Refresh</button>
+        <label class="check"><input id="auto" type="checkbox"> Auto-refresh 15s</label>
+      </div>
+      <p id="status" class="muted"></p>
+      <div class="layout">
+        <section class="card list-card"><h2>Email</h2><div id="email-list"></div></section>
+        <article class="card detail-card" id="detail">
+          <h2>Select an email</h2><p class="muted">Details will appear here.</p>
+        </article>
+      </div>
+      <section id="admin-view" class="card hidden">
+        <h2>Access tokens</h2>
+        <form id="token-form" class="token-form">
+          <input name="name" required maxlength="100" placeholder="Name, e.g. Muse / Friend A">
+          <select name="scopes">
+            <option value="read">read</option>
+            <option value="read,delete">read + delete</option>
+            <option value="admin">admin</option>
+          </select>
+          <input name="aliases" placeholder="Aliases: github.* or *">
+          <input name="days" type="number" min="1" max="3650" placeholder="Expiry days">
+          <button>Create token</button>
+        </form>
+        <pre id="new-token" class="secret hidden"></pre>
+        <div id="token-list"></div>
+      </section>
+    </section>
+  </main>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

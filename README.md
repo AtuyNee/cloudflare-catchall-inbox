@@ -1,0 +1,383 @@
+<div align="center">
+
+# 📬 Cloudflare Catch-all Inbox
+
+**Turn any address on your domain into a private, searchable inbox — powered by Cloudflare Email Routing, Workers, and D1.**
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/AtuyNee/cloudflare-catchall-inbox)
+
+[![GitHub stars](https://img.shields.io/github/stars/AtuyNee/cloudflare-catchall-inbox?style=flat-square)](https://github.com/AtuyNee/cloudflare-catchall-inbox/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/AtuyNee/cloudflare-catchall-inbox?style=flat-square)](https://github.com/AtuyNee/cloudflare-catchall-inbox/network/members)
+[![GitHub issues](https://img.shields.io/github/issues/AtuyNee/cloudflare-catchall-inbox?style=flat-square)](https://github.com/AtuyNee/cloudflare-catchall-inbox/issues)
+[![License: MIT](https://img.shields.io/github/license/AtuyNee/cloudflare-catchall-inbox?style=flat-square)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/AtuyNee/cloudflare-catchall-inbox/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AtuyNee/cloudflare-catchall-inbox/actions)
+
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F6821F?style=flat-square&logo=cloudflare&logoColor=white)
+![Cloudflare D1](https://img.shields.io/badge/Cloudflare-D1-F6821F?style=flat-square&logo=cloudflare&logoColor=white)
+![Email Routing](https://img.shields.io/badge/Email-Routing-315EFB?style=flat-square)
+![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white)
+
+<img src="docs/preview.svg" alt="Catch-all Inbox preview with synthetic example data" width="920">
+
+<sub>Synthetic preview. No real email data is shown.</sub>
+
+</div>
+
+---
+
+Use a different address for every service — `github@example.com`, `shop@example.com`, `signup@example.com` — and read everything from one small web inbox, a JSON API, or the included CLI. It is especially handy for verification codes, sign-up aliases, and keeping your main mailbox address out of random forms.
+
+> [!IMPORTANT]
+> This is a **receiving** inbox. It does not send email, and it is not a replacement for a full mailbox provider. Anyone who can send mail to your catch-all domain can put messages in it, so protect the access code and review your Email Routing rules carefully.
+
+## ✨ Features
+
+- **Catch-all receiving** through Cloudflare Email Routing and a Worker `email()` handler.
+- **Web inbox** served as static assets from the same Worker: search, filter by exact alias, auto-refresh, copy text, delete, and manage tokens.
+- **Safer HTML rendering**: email HTML is shown in a sandboxed iframe; external images are blocked until you explicitly allow them.
+- **JSON API + OpenAPI** for listing, searching, waiting for, reading, and deleting email.
+- **Long-poll wait endpoint** for verification-code workflows, plus a CLI that can wait longer by polling.
+- **Two access paths**:
+  - one shared `ACCESS_CODE` Worker secret for simple personal use;
+  - scoped API tokens (`read`, `delete`, `admin`) with alias patterns, expiry, and revocation.
+- **Alias restrictions** such as `github.*`, `service@example.com`, `bank@*`, or `*`.
+- **Audit log** for token creation/revocation, email deletion, and attachment downloads.
+- **Retention cleanup** during ingestion, configurable with `RETENTION_DAYS`.
+- **Optional forwarded copy** to a verified destination address with `FORWARD_COPY_TO`.
+- **Optional R2 attachment storage**. Without R2, attachment metadata is kept but file contents are not stored.
+- **No build step** for the UI and no database server to operate.
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    Sender["Any sender"] -->|"SMTP"| Routing["Cloudflare Email Routing<br/>catch-all rule"]
+    Routing --> Worker["Worker email() handler"]
+    Worker --> Parse["postal-mime parser"]
+    Parse --> D1[("D1<br/>emails · tokens · audit")]
+    Parse -.->|"optional"| R2[("R2<br/>attachment contents")]
+    Worker -.->|"optional forwarded copy"| Forward["Verified destination"]
+
+    Browser["Web inbox"] --> API["Worker fetch() API"]
+    CLI["CLI / scripts / AI agent"] --> API
+    API --> D1
+    API -.-> R2
+```
+
+The Worker has two entry points:
+
+- `email(message, env)` receives routed mail, parses it, stores text/HTML/headers and attachment metadata in D1, optionally stores attachment contents in R2, and optionally forwards a copy.
+- `fetch(request, env)` serves the static inbox and the `/api/*` JSON API.
+
+## 🚀 Quick start: Deploy to Cloudflare
+
+You need:
+
+- a Cloudflare account;
+- a domain/zone in that account for Email Routing;
+- a GitHub or GitLab account for the repository Cloudflare creates for you.
+
+1. Click **Deploy to Cloudflare** above.
+2. On the setup page, choose the repository and Worker names.
+3. Fill in the prompted values:
+   - `ACCESS_CODE`: a long random secret you generate yourself, for example with `openssl rand -hex 32`. This is stored as a Worker secret; do not commit it.
+   - `MAIL_DOMAIN`: your domain, for example `example.com`.
+   - `ACCESS_CODE_SCOPES`: usually `read,delete,admin` for your own shared code.
+   - `FORWARD_COPY_TO`: optional verified destination address, or leave it empty.
+4. Deploy. Cloudflare provisions the D1 database from `wrangler.toml`, updates the placeholder database ID in your new repository, and the `deploy` script applies D1 migrations before deploying the Worker.
+5. Open the deployed Worker URL and sign in with your `ACCESS_CODE`.
+6. Finish the Email Routing steps below. **The deploy button does not configure Email Routing or your custom domain for you.**
+
+## 📥 Configure Email Routing catch-all
+
+Do this only after the Worker and D1 database are deployed successfully. If the domain already receives mail, review existing MX records and routing rules first so you do not break current delivery.
+
+1. In the Cloudflare dashboard, open your domain zone.
+2. Go to **Email → Email Routing** and enable it if needed. Cloudflare will ask you to add/confirm the required MX and SPF records.
+3. If you use `FORWARD_COPY_TO`, first add and verify that destination address under Email Routing destination addresses.
+4. Open **Email Routing → Routing rules**.
+5. Edit the **Catch-all address** rule:
+   - Action: **Send to a Worker**
+   - Destination: this project's Worker, usually `cloudflare-catchall-inbox`
+   - Enable the rule.
+6. Send a test message to a unique alias such as `test-1234@example.com`.
+7. Open the web inbox or run the CLI `list` command and confirm the message arrived.
+
+Specific routing rules are evaluated before the catch-all rule, so keep any existing per-address rules you still need.
+
+### Custom domain for the inbox UI
+
+The Worker is available on its `workers.dev` URL by default. To use a hostname such as `inbox.example.com`:
+
+1. Open **Workers & Pages → your Worker → Settings → Domains & Routes**.
+2. Add a custom domain, for example `inbox.example.com`.
+3. Wait for Cloudflare to create the DNS record and certificate.
+4. Use that URL as `INBOX_URL` for the CLI/API.
+
+## 🛠️ Manual setup with Wrangler
+
+```bash
+git clone https://github.com/AtuyNee/cloudflare-catchall-inbox.git
+cd cloudflare-catchall-inbox
+npm ci
+```
+
+Create the D1 database and copy its ID into `wrangler.toml`:
+
+```bash
+npx wrangler d1 create cloudflare-catchall-inbox
+# Edit wrangler.toml: replace REPLACE_WITH_D1_DATABASE_ID
+```
+
+Set the shared access code as a Worker secret:
+
+```bash
+npx wrangler secret put ACCESS_CODE
+```
+
+Then apply migrations and deploy:
+
+```bash
+npm run deploy
+```
+
+`npm run deploy` runs `wrangler d1 migrations apply DB --remote` first, then `wrangler deploy`. The migration command references the **binding name** (`DB`), so it still works if you rename the database during one-click setup.
+
+### Local development
+
+```bash
+cp .dev.vars.example .dev.vars
+# Edit .dev.vars and set a local ACCESS_CODE. Never commit .dev.vars.
+npm run db:migrate:local
+npm run dev
+```
+
+Run checks and tests:
+
+```bash
+npm run check
+```
+
+## ⚙️ Configuration
+
+### Worker variables
+
+| Name | Default | Purpose |
+| --- | --- | --- |
+| `MAIL_DOMAIN` | `example.com` | Domain shown in the UI and returned by `/api/health`. Set it to your catch-all domain. |
+| `MAX_EMAIL_BYTES` | `10485760` | Reject incoming messages larger than this many bytes. |
+| `RETENTION_DAYS` | `90` | Delete email older than this during ingestion. Set `0` to disable retention cleanup. |
+| `ACCESS_CODE_SCOPES` | `read,delete,admin` | Scopes granted to the shared `ACCESS_CODE`. |
+| `FORWARD_COPY_TO` | empty | Optional verified destination address that also receives a forwarded copy. |
+
+### Secrets
+
+| Name | Required | Purpose |
+| --- | --- | --- |
+| `ACCESS_CODE` | Yes, for shared-code login | Long random code stored as a Worker secret. Anyone with it receives the configured scopes. |
+
+Set or rotate it with:
+
+```bash
+npx wrangler secret put ACCESS_CODE
+```
+
+Rotating `ACCESS_CODE` immediately revokes the old shared code for everyone. Scoped API tokens stored in D1 are separate and remain valid until they expire or are revoked.
+
+### Optional R2 attachments
+
+By default, attachment **metadata** is stored in D1, but attachment **contents** are not saved and downloads return `not_stored`.
+
+To store contents:
+
+1. Create an R2 bucket.
+2. Uncomment the `[[r2_buckets]]` block in `wrangler.toml` and set `bucket_name`.
+3. Redeploy.
+
+Only attachments received after R2 is enabled will have downloadable contents.
+
+## 🔑 Access model
+
+### Shared access code
+
+The simplest path is one `ACCESS_CODE` secret. It can be used in the web UI, as `Authorization: Bearer <code>`, as `x-access-code`, or through the CLI `INBOX_CODE` environment variable.
+
+This is convenient, but treat it like a password. If the default scopes include `admin`, anyone with the code can create/revoke tokens and read/delete all mail.
+
+### Scoped API tokens
+
+For friends, scripts, or AI agents, create separate tokens from the web UI admin panel or the API. Tokens support:
+
+- scopes: `read`, `delete`, `admin` (`admin` implies the others);
+- alias patterns: `*`, `*@*`, `*@example.com`, `service@*`, `service@example.com`, `github.*`, or an exact local part;
+- optional expiry;
+- revocation;
+- last-used tracking.
+
+Only the SHA-256 hash of each token is stored in D1. The plaintext token is shown once at creation.
+
+### Bootstrap an admin token instead
+
+If you do not want to use a shared access code, you can bootstrap an admin token directly into D1:
+
+```bash
+npm run bootstrap:admin -- "Admin"
+npx wrangler d1 execute DB --remote --file=.secrets/bootstrap-admin.sql
+```
+
+The script writes the plaintext token and SQL hash file under `.secrets/` with mode `600` and does not print the token. Save the token in a password manager, then delete `.secrets/`.
+
+## 💻 CLI
+
+The CLI needs your inbox URL and a code/token:
+
+```bash
+export INBOX_URL=https://inbox.example.com
+export INBOX_CODE='your-access-code-or-token'
+
+node scripts/inbox.mjs health
+node scripts/inbox.mjs me
+node scripts/inbox.mjs list --receiver service@example.com --limit 20
+node scripts/inbox.mjs search verification --sender github.com
+node scripts/inbox.mjs wait --receiver service@example.com --timeout 180
+node scripts/inbox.mjs get <email-id>
+node scripts/inbox.mjs delete <email-id>
+node scripts/inbox.mjs tokens
+```
+
+`wait` repeatedly calls the API long-poll endpoint until a matching email arrives or the timeout expires. Output is JSON, so it composes well with `jq` and automation.
+
+## 🔌 API summary
+
+Base URL: your Worker URL, for example `https://inbox.example.com`.
+
+Authentication: `Authorization: Bearer <ACCESS_CODE-or-token>` or `x-access-code: <code>`.
+
+| Method | Endpoint | Scope | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | public | Health check and configured mail domain |
+| `GET` | `/api/openapi.json` | public | OpenAPI document |
+| `GET` | `/api/me` | any token | Current token identity, scopes, and alias patterns |
+| `GET` | `/api/emails` | `read` | List/search email. Query: `q`, `receiver`, `sender`, `since`, `before`, `limit` |
+| `GET` | `/api/emails/wait` | `read` | Long-poll up to 25 seconds for a matching email |
+| `GET` | `/api/emails/:id` | `read` | Full email detail and attachment metadata |
+| `DELETE` | `/api/emails/:id` | `delete` | Delete an email and stored attachment objects |
+| `GET` | `/api/attachments/:id/download` | `read` | Download attachment contents when R2 storage is enabled |
+| `GET` | `/api/tokens` | `admin` | List token metadata |
+| `POST` | `/api/tokens` | `admin` | Create a scoped token; plaintext shown once |
+| `DELETE` | `/api/tokens/:id` | `admin` | Revoke a token |
+| `GET` | `/api/audit` | `admin` | Recent audit log entries |
+
+Example:
+
+```bash
+curl -H "Authorization: Bearer $INBOX_CODE" \
+  "$INBOX_URL/api/emails?receiver=service@example.com&limit=20"
+```
+
+Create a read-only, alias-limited token:
+
+```bash
+curl -X POST "$INBOX_URL/api/tokens" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "name": "AI agent",
+    "scopes": ["read"],
+    "alias_patterns": ["github.*"],
+    "expires_in_days": 30
+  }'
+```
+
+## 🔐 Security and privacy
+
+- **Email contents live in D1.** Protect your Cloudflare account with MFA and limit dashboard access.
+- **The shared code is powerful.** Prefer scoped, alias-limited, expiring tokens for other people and automation.
+- **Tokens are hashed at rest.** Plaintext API tokens are shown once; store them in a password manager or secret manager.
+- **The UI stores the token in `sessionStorage`**, not `localStorage`, so it disappears when the tab closes.
+- **HTML email is sandboxed.** External images are blocked by default to reduce tracking pixels and mixed-content surprises.
+- **No CORS is enabled.** Call the API from a CLI/server, not from a public website with an embedded token.
+- **Rate limiting is intentionally simple** in the Worker. For a public-facing deployment, consider Cloudflare WAF/rate-limiting rules for `/api/*`.
+- **Catch-all means catch-all.** Spam and misaddressed mail will arrive too. Retention cleanup helps, but this is not a spam-filtered mailbox.
+- **Forwarding copies leave the Worker.** Only set `FORWARD_COPY_TO` to a verified destination you control.
+- **Audit logs do not store email bodies or token plaintext**, but they do store actor metadata, IP address, and user agent for audited actions.
+
+## 💾 Backup and re-setup
+
+This repository is the reusable template: code, UI, CLI, D1 migration, and configuration shape. It intentionally contains **no** live database ID, access code, token, forwarding address, or email data.
+
+To recreate the system on a new account/domain:
+
+1. Deploy with the button or Wrangler.
+2. Set a new `ACCESS_CODE`.
+3. Configure Email Routing catch-all to the new Worker.
+4. Add a custom domain if wanted.
+5. Recreate scoped tokens as needed.
+
+Email data itself is not in Git. If the inbox becomes important, export/backup D1 on your own schedule and test restoring it. Do not back up plaintext tokens.
+
+## ❓ Troubleshooting
+
+### The Worker deployed, but no email arrives
+
+- Confirm Email Routing is enabled on the correct zone.
+- Confirm the catch-all rule action is **Send to a Worker** and points to this Worker.
+- Check that MX/SPF records Cloudflare requested are present and not conflicting with another mail provider.
+- Send to a unique alias and check Worker logs/observability for the `email()` handler.
+- Remember: specific routing rules run before catch-all.
+
+### Login says the token is invalid
+
+- Confirm you are using the current `ACCESS_CODE` secret or a non-expired, non-revoked API token.
+- If you rotated `ACCESS_CODE`, old shared-code sessions stop working.
+- For scoped tokens, check alias patterns: a valid token may still see zero emails if its aliases do not match.
+
+### API returns `401` or `403`
+
+- `401`: missing/invalid/expired/revoked code or token.
+- `403`: the token lacks the required scope, for example trying to delete with a `read` token.
+
+### Attachment download says `not_stored`
+
+R2 was not enabled when the email arrived, so only metadata was saved. Enable the R2 binding and redeploy; future attachments will be stored.
+
+### D1 table missing / migration error
+
+Run migrations against the binding:
+
+```bash
+npm run db:migrate:remote
+```
+
+For manual deploys, make sure `database_id` in `wrangler.toml` is the real D1 ID, not the placeholder.
+
+### I changed `MAIL_DOMAIN`, but routing still uses the old domain
+
+`MAIL_DOMAIN` is only a label/configuration value for the UI and health endpoint. Actual delivery is controlled by the Email Routing rules on each Cloudflare zone.
+
+## 🗂️ Project structure
+
+```text
+.
+├── public/                 # Static web inbox
+│   ├── index.html
+│   ├── app.js
+│   └── styles.css
+├── src/index.js            # Worker fetch() API + email() handler
+├── migrations/             # D1 schema
+├── scripts/
+│   ├── inbox.mjs           # CLI client
+│   └── bootstrap-admin.mjs # Optional admin-token bootstrap
+├── test/                   # Node test suite with a fake D1
+├── docs/preview.svg        # Synthetic README preview
+├── wrangler.toml           # Deploy-button / Wrangler configuration
+└── .dev.vars.example       # Secret names for deploy prompts/local dev
+```
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. Please run `npm run check` and never include real access codes, tokens, email contents, live database IDs, or personal domains in issues, tests, or commits. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## 📄 License
+
+MIT © AtuyNee. See [LICENSE](LICENSE).

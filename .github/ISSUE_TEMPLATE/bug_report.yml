@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a problem with the template
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Do not include access codes, tokens, real email contents, or other secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: 1. Deploy with the button or Wrangler\n2. ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: Cloudflare plan, browser, Node version

@@ -1,0 +1,3 @@
+# Required Worker secret. Replace with a long random value you generate yourself.
+# Example generation command: openssl rand -hex 32
+ACCESS_CODE=replace-with-a-long-random-access-code

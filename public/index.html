@@ -1,62 +1,248 @@
 <!doctype html>
-<html lang="en">
+<html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Catch-all Inbox</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121419" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#eceaf1" media="(prefers-color-scheme: light)">
+  <title>Inbox - example.com</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 68 60'%3E%3Cg stroke='%233a3550' stroke-width='3' stroke-linejoin='round'%3E%3Cpath d='M11 28L15 9L28 26zM57 28L53 9L40 26z' fill='%23fff'/%3E%3Crect x='8' y='24' width='52' height='32' rx='2' fill='%23fff'/%3E%3Cpath d='M9 25L34 42L59 25' fill='none'/%3E%3C/g%3E%3Cpath d='M34 49c-6-4-5.5-9-2.5-9c1.3 0 2.5 1 2.5 2c0-1 1.2-2 2.5-2c3 0 3.5 5-2.5 9z' fill='%23f08fb2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <main class="shell">
-    <header class="topbar">
-      <div><h1>Catch-all Inbox</h1><p id="domain-label">example.com</p></div>
-      <button id="logout" class="ghost hidden">Sign out</button>
+  <!-- Maskot: Mikan, kucing amplop. Digambar sekali, dipakai ulang lewat <use>. -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="mascot" viewBox="0 0 68 60">
+      <path d="M54 52C62 52 63 45 61 40C59 35 61 31 64 30" style="fill:none;stroke:var(--m-ink);stroke-width:2.4;stroke-linecap:round"/>
+      <path d="M61 40L57.5 37V43ZM61 40L64.5 37V43Z" style="fill:var(--m-pink);stroke:var(--m-ink);stroke-width:1;stroke-linejoin:round"/>
+      <path d="M11 28L15 11L27 26ZM53 28L49 11L37 26Z" style="fill:var(--m-fill);stroke:var(--m-ink);stroke-width:1.6;stroke-linejoin:round"/>
+      <path d="M14.5 24.5L16.2 15.5L22 24ZM49.5 24.5L47.8 15.5L42 24Z" style="fill:var(--m-pink)"/>
+      <rect x="10" y="24" width="44" height="30" rx="2" style="fill:var(--m-fill);stroke:var(--m-ink);stroke-width:1.6"/>
+      <path d="M10.8 24.8L32 40L53.2 24.8" style="fill:none;stroke:var(--m-ink);stroke-width:1.4;stroke-linejoin:round"/>
+      <path d="M32 44.5C27 41 27.5 36.5 30 36.5C31.2 36.5 32 37.5 32 38.3C32 37.5 32.8 36.5 34 36.5C36.5 36.5 37 41 32 44.5Z" style="fill:var(--m-pink);stroke:var(--m-ink);stroke-width:.9;stroke-linejoin:round"/>
+      <path d="M19 45.5q3-3.4 6 0M39 45.5q3-3.4 6 0M28.5 48.6q1.75 2.2 3.5 0q1.75 2.2 3.5 0M10 46L5 45M10 48.5L5 49.5M54 46L59 45M54 48.5L59 49.5" style="fill:none;stroke:var(--m-ink);stroke-width:1.4;stroke-linecap:round"/>
+      <ellipse cx="17" cy="49.6" rx="2.8" ry="1.5" style="fill:var(--m-pink)"/>
+      <ellipse cx="47" cy="49.6" rx="2.8" ry="1.5" style="fill:var(--m-pink)"/>
+    </symbol>
+  </svg>
+
+  <div class="frame">
+    <!-- Slot banner personal pemilik (1600x400, rasio 4:1). Selama berkas
+         /banner.webp belum ada, slot ini menghapus dirinya sendiri. -->
+    <div class="banner-slot"><img src="/banner.webp" alt="" onerror="this.parentNode.remove()"></div>
+    <header class="banner">
+      <svg class="mascot mascot-s" role="img" aria-label="Mikan, kucing pos penjaga inbox"><use href="#mascot"/></svg>
+      <div class="site">
+        <p class="site-title">example<span class="tld">.com</span></p>
+        <p class="site-sub">kotak surat catch-all, dijaga Mikan si kucing pos</p>
+      </div>
+      <nav class="banner-actions hidden" id="topbar-actions" aria-label="Aksi inbox">
+        <button id="refresh" class="link-btn bracket" type="button"><span id="refresh-label">muat ulang</span></button>
+        <button id="menu-btn" class="link-btn bracket" type="button" aria-haspopup="dialog"><span class="lbl-long">pengaturan</span><span class="lbl-short">menu</span></button>
+      </nav>
     </header>
 
-    <section id="login-view" class="card login">
-      <h2>Sign in with a token</h2>
-      <p>The token is kept only in this tab’s sessionStorage. Do not share an admin token with friends or AI agents; create separate scoped, alias-limited tokens instead.</p>
-      <form id="login-form">
-        <label for="token">Access tokens</label>
-        <input id="token" type="password" autocomplete="current-password" required placeholder="inbox_…">
-        <button type="submit">Sign in</button>
-      </form>
-      <p id="login-error" class="error" role="alert"></p>
-    </section>
-
-    <section id="app-view" class="hidden">
-      <div class="toolbar card">
-        <input id="search" type="search" placeholder="Search subject, sender, alias, body…">
-        <input id="receiver" type="search" placeholder="Exact alias, e.g. service@example.com">
-        <button id="refresh">Refresh</button>
-        <label class="check"><input id="auto" type="checkbox"> Auto-refresh 15s</label>
-      </div>
-      <p id="status" class="muted"></p>
-      <div class="layout">
-        <section class="card list-card"><h2>Email</h2><div id="email-list"></div></section>
-        <article class="card detail-card" id="detail">
-          <h2>Select an email</h2><p class="muted">Details will appear here.</p>
-        </article>
-      </div>
-      <section id="admin-view" class="card hidden">
-        <h2>Access tokens</h2>
-        <form id="token-form" class="token-form">
-          <input name="name" required maxlength="100" placeholder="Name, e.g. Muse / Friend A">
-          <select name="scopes">
-            <option value="read">read</option>
-            <option value="read,delete">read + delete</option>
-            <option value="admin">admin</option>
-          </select>
-          <input name="aliases" placeholder="Aliases: github.* or *">
-          <input name="days" type="number" min="1" max="3650" placeholder="Expiry days">
-          <button>Create token</button>
-        </form>
-        <pre id="new-token" class="secret hidden"></pre>
-        <div id="token-list"></div>
+    <main id="main">
+      <!-- Masuk -->
+      <section id="login-view" class="login hidden">
+        <div class="login-grid">
+          <form id="login-form" class="mod">
+            <h1 class="mod-h">Masuk ke inbox</h1>
+            <div class="mod-b form-stack">
+              <p class="lead">Semua email ke alias apa pun di <span class="mono">@example.com</span> terkumpul di sini. Masukkan kode akses bersama atau token pribadimu.</p>
+              <label for="token">Kode akses atau token</label>
+              <div class="token-field">
+                <input id="token" type="password" autocomplete="current-password" required
+                       placeholder="Tempel di sini" autocapitalize="off" spellcheck="false">
+                <button id="toggle-token" type="button" class="btn" aria-pressed="false" aria-controls="token">Lihat</button>
+              </div>
+              <label class="check-row">
+                <input id="remember" type="checkbox" checked>
+                <span>Simpan di perangkat ini, biar nggak perlu masuk lagi<small>Kalau dimatikan, kode hilang saat tab ditutup.</small></span>
+              </label>
+              <div><button type="submit" class="btn btn-strong" id="login-submit">Masuk ke inbox</button></div>
+              <p id="login-error" class="form-error" role="alert"></p>
+            </div>
+          </form>
+          <aside class="mod">
+            <h2 class="mod-h">Penjaga pos</h2>
+            <div class="mod-b">
+              <div class="keeper">
+                <p class="say">Halo! Tempel kode aksesnya, nanti Mikan bukakan kotak suratnya.</p>
+                <svg class="mascot mascot-l" aria-hidden="true"><use href="#mascot"/></svg>
+                <p class="nameplate">Mikan <small>kucing pos</small></p>
+              </div>
+              <p class="star-rule"><span>☆ cara pakainya ☆</span></p>
+              <ul class="plain-list">
+                <li>Daftar akun pakai alias bebas, misalnya <span class="mono">github.kamu@…</span>, lalu buka inbox ini.</li>
+                <li>Kode OTP ditandai di daftar. Ketuk kodenya untuk menyalin tanpa membuka email.</li>
+                <li>Inbox memuat ulang sendiri tiap 20 detik selama tab terbuka.</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
       </section>
-    </section>
-  </main>
-  <div id="toast" class="toast hidden" role="status"></div>
+
+      <!-- Aplikasi -->
+      <section id="app-view" class="app hidden">
+        <aside class="side" aria-label="Widget samping">
+          <form class="mod w-search" id="search-form" role="search">
+            <h2 class="mod-h">Cari surat</h2>
+            <div class="mod-b">
+              <div class="search-row">
+                <label class="vh" for="search">Cari email</label>
+                <input id="search" type="search" placeholder="Cari subjek, pengirim, isi…" autocomplete="off" enterkeyhint="search">
+                <button id="filter-btn" class="btn" type="button" aria-expanded="false" aria-controls="filter-row">Alias</button>
+              </div>
+              <div id="filter-row" class="filter-row hidden">
+                <label for="receiver">Alamat alias persis</label>
+                <input id="receiver" type="search" placeholder="mis. github@example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+              </div>
+            </div>
+          </form>
+
+          <section class="mod w-keeper" aria-labelledby="keeper-title">
+            <h2 class="mod-h" id="keeper-title">Penjaga pos</h2>
+            <div class="mod-b keeper">
+              <p class="say" id="mascot-say">Sebentar, Mikan cek kotak suratnya dulu…</p>
+              <svg class="mascot mascot-l" aria-hidden="true"><use href="#mascot"/></svg>
+              <p class="nameplate">Mikan <small>kucing pos</small></p>
+            </div>
+          </section>
+
+          <section class="mod w-stats" aria-labelledby="stats-title">
+            <h2 class="mod-h" id="stats-title">Statistik</h2>
+            <div class="mod-b ctr-list">
+              <p class="ctr"><span>Email dimuat</span><span class="digits" id="st-total" role="img" aria-label="0"></span></p>
+              <p class="ctr"><span>Berisi kode</span><span class="digits" id="st-otp" role="img" aria-label="0"></span></p>
+              <p class="ctr"><span>Belum dibaca</span><span class="digits" id="st-unread" role="img" aria-label="0"></span></p>
+              <p class="ctr"><span>Alias berbeda</span><span class="digits" id="st-alias" role="img" aria-label="0"></span></p>
+            </div>
+          </section>
+
+          <section class="mod w-clock" aria-labelledby="clock-title">
+            <h2 class="mod-h" id="clock-title">Jam &amp; pintasan</h2>
+            <div class="mod-b">
+              <p class="clock"><span id="clock-time">--.--.--</span> <small>WIB</small></p>
+              <p class="clock-date" id="clock-date"></p>
+              <table class="grid-table keys">
+                <tbody>
+                  <tr><th scope="row"><kbd>/</kbd></th><td>cari</td></tr>
+                  <tr><th scope="row"><kbd>j</kbd> <kbd>k</kbd></th><td>surat berikut / sebelumnya</td></tr>
+                  <tr><th scope="row"><kbd>Esc</kbd></th><td>tutup surat</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </aside>
+
+        <section class="mod pane-list" id="pane-list" aria-labelledby="list-title">
+          <h2 class="mod-h"><span id="list-title">Kotak masuk</span><span id="live-state" class="live-state"></span></h2>
+          <nav class="tabs" id="chips" aria-label="Filter cepat"></nav>
+          <p id="status" class="status" role="status"></p>
+          <div class="list-wrap">
+            <div class="list-head" aria-hidden="true"><span>Pengirim / subjek</span><span>Waktu, kode</span></div>
+            <div id="email-list" class="email-list" aria-label="Daftar email"></div>
+            <button id="new-pill" class="new-pill hidden" type="button"></button>
+          </div>
+        </section>
+
+        <article class="mod pane-detail" id="pane-detail" aria-label="Isi email">
+          <div class="detail-empty" id="detail-empty">
+            <h2 class="mod-h">Isi surat</h2>
+            <div class="empty-body">
+              <div class="notice">
+                <strong>Belum ada surat yang dibuka</strong>
+                <p>Pilih surat di daftar kiri. Kalau ada kode OTP, kodenya tampil besar di sini dan bisa disalin sekali klik.</p>
+                <p class="muted">Mau cepat? Tombol kode di daftar langsung menyalin tanpa membuka surat.</p>
+              </div>
+            </div>
+          </div>
+          <div id="detail" class="detail hidden"></div>
+        </article>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p class="foot-text"><span id="page-foot"></span> Dibuka di perangkat ini <span class="digits digits-s" id="visit-ctr" role="img" aria-label="0"></span> kali.</p>
+      <ul class="badges" aria-label="Lencana situs">
+        <li class="b88"><b>JS</b><span>vanilla<br>tanpa lib</span></li>
+        <li class="b88"><b>0</b><span>pelacak<br>&amp; iklan</span></li>
+        <li class="b88 b88-alt"><b>CF</b><span>workers<br>+ D1</span></li>
+        <li class="b88"><b>♡</b><span>moe<br>inbox</span></li>
+      </ul>
+    </footer>
+  </div>
+
+  <!-- Menu / pengaturan -->
+  <dialog id="menu-dialog" class="win" aria-labelledby="menu-title">
+    <div class="win-head">
+      <h2 id="menu-title">Pengaturan</h2>
+      <button class="link-btn bracket" type="button" data-close>tutup</button>
+    </div>
+    <div class="win-body">
+      <table class="grid-table">
+        <caption>Sesi ini</caption>
+        <tbody>
+          <tr><th scope="row">Masuk sebagai</th><td id="me-name"></td></tr>
+          <tr><th scope="row">Izin</th><td id="me-scopes" class="mono"></td></tr>
+        </tbody>
+      </table>
+      <fieldset class="group">
+        <legend>Muat ulang</legend>
+        <label class="check-row">
+          <input id="auto" type="checkbox" checked>
+          <span>Muat ulang otomatis tiap 20 detik<small>Berhenti sendiri saat tab tidak terlihat.</small></span>
+        </label>
+      </fieldset>
+
+      <fieldset id="admin-view" class="group admin hidden">
+        <legend>Token terpisah</legend>
+        <p class="muted">Opsional, untuk teman atau AI tertentu. Kode akses bersama tetap jalur utama.</p>
+        <form id="token-form" class="token-form">
+          <label>Nama
+            <input name="name" required maxlength="100" placeholder="mis. Muse, Teman A">
+          </label>
+          <label>Izin
+            <select name="scopes">
+              <option value="read">Baca saja</option>
+              <option value="read,delete">Baca dan hapus</option>
+              <option value="admin">Admin</option>
+            </select>
+          </label>
+          <label>Alias yang boleh dibaca
+            <input name="aliases" placeholder="github.* (kosongkan untuk semua)" autocapitalize="off" spellcheck="false">
+          </label>
+          <label>Kedaluwarsa (hari)
+            <input name="days" type="number" min="1" max="3650" placeholder="Tanpa batas">
+          </label>
+          <div><button class="btn btn-strong" type="submit">Buat token</button></div>
+        </form>
+        <div id="new-token" class="new-token hidden" role="status">
+          <p>Token baru. Cuma tampil sekali ini, salin sekarang:</p>
+          <code id="new-token-value"></code>
+          <div><button id="copy-new-token" class="btn" type="button">Salin token</button></div>
+        </div>
+        <div id="token-list" class="token-list"></div>
+      </fieldset>
+
+      <button id="logout" class="btn btn-danger btn-wide" type="button">Keluar dari perangkat ini</button>
+    </div>
+  </dialog>
+
+  <!-- Konfirmasi -->
+  <dialog id="confirm-dialog" class="win win-small" aria-labelledby="confirm-title">
+    <div class="win-head"><h2 id="confirm-title">Yakin?</h2></div>
+    <div class="win-body">
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" class="btn" type="button">Batal</button>
+        <button id="confirm-ok" class="btn btn-danger" type="button">Ya, lanjutkan</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script src="/app.js" defer></script>
 </body>
 </html>

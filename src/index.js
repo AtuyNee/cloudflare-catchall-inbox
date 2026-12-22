@@ -369,7 +369,11 @@ export default {
     }
     const response = await env.ASSETS.fetch(request);
     const headers = new Headers(response.headers);
-    headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'");
+    // The email HTML srcdoc iframe inherits this page CSP: img-src https/http and
+    // style-src 'unsafe-inline' let email images and inline styles render (images
+    // are shown by default; the UI offers a hide-images toggle). Scripts stay
+    // locked to 'self' and the iframe is sandboxed without allow-scripts.
+    headers.set('content-security-policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; frame-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'");
     headers.set('x-content-type-options', 'nosniff');
     headers.set('referrer-policy', 'no-referrer');
     headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');

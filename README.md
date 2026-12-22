@@ -17,9 +17,14 @@
 ![Email Routing](https://img.shields.io/badge/Email-Routing-315EFB?style=flat-square)
 ![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white)
 
-<img src="docs/preview.svg" alt="Catch-all Inbox preview with synthetic example data" width="920">
+<img src="docs/preview-desktop.jpg" alt="Catch-all Inbox desktop preview with synthetic example data" width="920">
 
-<sub>Synthetic preview. No real email data is shown.</sub>
+<sub>Synthetic preview with example data. No real email is shown. The banner is the maintainer's personal one — yours is a drop-in file, see below.</sub>
+
+<p>
+<img src="docs/preview-mobile.jpg" alt="Catch-all Inbox mobile preview with synthetic example data" width="300">
+<img src="docs/preview-desktop-dark.jpg" alt="Catch-all Inbox dark mode preview with synthetic example data" width="560">
+</p>
 
 </div>
 
@@ -33,8 +38,8 @@ Use a different address for every service — `github@example.com`, `shop@exampl
 ## ✨ Features
 
 - **Catch-all receiving** through Cloudflare Email Routing and a Worker `email()` handler.
-- **Web inbox** served as static assets from the same Worker: search, filter by exact alias, auto-refresh, copy text, delete, and manage tokens.
-- **Safer HTML rendering**: email HTML is shown in a sandboxed iframe; external images are blocked until you explicitly allow them.
+- **Web inbox** served as static assets from the same Worker, styled as a Web 1.0 anime community site (bordered modules, page margins, flat colors, a mascot, digit counters, 88x31 badges): search, alias filter tabs, one-tap OTP copy from the list, auto-refresh that preserves your place, full-screen mobile detail, dark mode, keyboard shortcuts, token management. UI language is Indonesian.
+- **Safer HTML rendering**: email HTML is shown in a sandboxed iframe without scripts; images are shown by default with a per-email hide-images toggle.
 - **JSON API + OpenAPI** for listing, searching, waiting for, reading, and deleting email.
 - **Long-poll wait endpoint** for verification-code workflows, plus a CLI that can wait longer by polling.
 - **Two access paths**:
@@ -46,6 +51,10 @@ Use a different address for every service — `github@example.com`, `shop@exampl
 - **Optional forwarded copy** to a verified destination address with `FORWARD_COPY_TO`.
 - **Optional R2 attachment storage**. Without R2, attachment metadata is kept but file contents are not stored.
 - **No build step** for the UI and no database server to operate.
+
+## 🎨 Make it yours: banner
+
+Drop a `banner.webp` (1600x400, 4:1) into `public/` and it appears in the header frame. Without the file, the slot removes itself and the header is just the site title. Change the site title in `public/index.html` to your own domain.
 
 ## 🏗️ Architecture
 
@@ -362,14 +371,15 @@ For manual deploys, make sure `database_id` in `wrangler.toml` is the real D1 ID
 ├── public/                 # Static web inbox
 │   ├── index.html
 │   ├── app.js
-│   └── styles.css
+│   ├── styles.css
+│   └── banner.webp         # Optional personal banner (1600x400), not included
 ├── src/index.js            # Worker fetch() API + email() handler
 ├── migrations/             # D1 schema
 ├── scripts/
 │   ├── inbox.mjs           # CLI client
 │   └── bootstrap-admin.mjs # Optional admin-token bootstrap
 ├── test/                   # Node test suite with a fake D1
-├── docs/preview.svg        # Synthetic README preview
+├── docs/                   # Synthetic README previews
 ├── wrangler.toml           # Deploy-button / Wrangler configuration
 └── .dev.vars.example       # Secret names for deploy prompts/local dev
 ```

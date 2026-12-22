@@ -1,6 +1,6 @@
 import PostalMime from 'postal-mime';
 
-const SCOPES = new Set(['admin', 'read', 'delete']);
+const SCOPES = new Set(['admin', 'read', 'delete', 'send']);
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
   status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra },
@@ -127,13 +127,26 @@ async function listEmails(request, env, auth) {
   const allowed = filterAllowed(results, auth).slice(0, limit);
   return json({ emails: allowed, count: allowed.length, limit });
 }
+export function extractAddress(value) {
+  const m = String(value || '').match(/[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+/);
+  return m ? m[0].toLowerCase() : null;
+}
+// Address to reply to: the Reply-To header when present, otherwise the
+// From header (stored as sender). The envelope MAIL FROM is often a
+// provider bounce address (e.g. ...@rsend.<domain>) and must never
+// become the reply destination.
+export function replyAddressFor(row) {
+  let headers = {};
+  try { headers = JSON.parse(row.headers_json || '{}'); } catch { headers = {}; }
+  return extractAddress(headers['reply-to']) || row.sender || null;
+}
 async function getEmail(env, auth, id, includeBody = true) {
   const row = await env.DB.prepare('SELECT * FROM emails WHERE id = ?').bind(id).first();
   if (!row || !aliasAllowed(auth.alias_patterns, row.receiver)) return null;
   const { results: attachments } = await env.DB.prepare(
     'SELECT id, filename, mime_type, size, disposition, content_id, r2_key IS NOT NULL AS stored FROM attachments WHERE email_id = ?'
   ).bind(id).all();
-  const out = { ...row, headers: JSON.parse(row.headers_json || '{}'), attachments };
+  const out = { ...row, headers: JSON.parse(row.headers_json || '{}'), attachments, reply_to: replyAddressFor(row) };
   delete out.headers_json;
   if (!includeBody) { delete out.body_text; delete out.body_html; }
   return out;
@@ -162,7 +175,7 @@ function validateTokenInput(body) {
   const scopes = [...new Set(Array.isArray(body.scopes) ? body.scopes : ['read'])];
   const aliasPatterns = Array.isArray(body.alias_patterns) && body.alias_patterns.length ? body.alias_patterns.map(String) : ['*'];
   if (!name || name.length > 100) throw new Error('name is required, maximum 100 characters');
-  if (!scopes.length || scopes.some(s => !SCOPES.has(s))) throw new Error('scopes must be a subset of admin/read/delete');
+  if (!scopes.length || scopes.some(s => !SCOPES.has(s))) throw new Error('scopes must be a subset of admin/read/delete/send');
   if (aliasPatterns.length > 50 || aliasPatterns.some(p => p.length > 254)) throw new Error('invalid alias_patterns');
   let expiresAt = null;
   if (body.expires_in_days != null) {
@@ -205,15 +218,223 @@ async function tokenRoutes(request, env, auth, pathname) {
   }
   return err(404, 'not_found', 'Token endpoint not found');
 }
+/* ---------- sending email (optional, multi-provider) ----------
+   The provider is chosen with the MAIL_SEND_PROVIDER variable (default
+   'resend') and its API key is installed by the owner as the generic
+   Worker secret MAIL_SEND_API_KEY, so the secret name is not tied to one
+   service. The legacy name RESEND_API_KEY is still accepted as a
+   fallback for the resend provider only. Without a key, the send
+   endpoint answers 503 send_not_configured and the UI hides every send
+   button. The sent_emails table is created idempotently by the Worker
+   itself (migration 0002 is included for template/local use), so
+   deploys do not depend on separate D1 access. Add new providers as
+   adapters without changing the secret name or the UI. */
+const SEND_PROVIDERS = new Set(['resend']);
+function sendConfig(env) {
+  const provider = String(env.MAIL_SEND_PROVIDER || 'resend').trim().toLowerCase();
+  const apiKey = env.MAIL_SEND_API_KEY
+    || (provider === 'resend' ? env.RESEND_API_KEY : null)
+    || null;
+  return {
+    provider,
+    apiKey,
+    supported: SEND_PROVIDERS.has(provider),
+    configured: SEND_PROVIDERS.has(provider) && Boolean(apiKey),
+  };
+}
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const SEND_LIMIT_HOUR = 20;
+const SEND_LIMIT_DAY = 90; // di bawah kuota Resend Free 100/hari
+const sentTableReady = new WeakSet();
+async function ensureSentTable(env) {
+  if (sentTableReady.has(env.DB)) return;
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sent_emails (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL DEFAULT 'resend',
+    provider_id TEXT,
+    from_addr TEXT NOT NULL,
+    to_addrs TEXT NOT NULL DEFAULT '[]',
+    subject TEXT NOT NULL DEFAULT '(No subject)',
+    body_text TEXT NOT NULL DEFAULT '',
+    in_reply_to TEXT,
+    refs TEXT,
+    token_id TEXT,
+    token_name TEXT,
+    status TEXT NOT NULL DEFAULT 'sent',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  )`).run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_sent_created ON sent_emails(created_at DESC)').run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_sent_token ON sent_emails(token_id, created_at DESC)').run();
+  sentTableReady.add(env.DB);
+}
+function publicSent(row, includeBody = true) {
+  const out = { ...row, to_addrs: parseJsonArray(row.to_addrs) };
+  if (!includeBody) { out.preview = String(row.body_text || '').slice(0, 500); delete out.body_text; }
+  return out;
+}
+async function sendEmail(request, env, auth) {
+  if (!hasScope(auth, 'send')) return err(403, 'forbidden', 'Send scope required to send email');
+  const sendCfg = sendConfig(env);
+  if (!sendCfg.supported) {
+    return err(503, 'send_provider_unsupported', `Send provider "${sendCfg.provider}" is not supported yet; set MAIL_SEND_PROVIDER to an available provider`);
+  }
+  if (!sendCfg.apiKey) {
+    return err(503, 'send_not_configured', 'Sending is not enabled: the MAIL_SEND_API_KEY secret is not installed on the Worker');
+  }
+  let body;
+  try { body = await request.json(); } catch { return err(400, 'bad_request', 'Body must be JSON'); }
+  if (!body || typeof body !== 'object') return err(400, 'bad_request', 'Body must be a JSON object');
+
+  // Reply: load the original email for defaults + threading headers.
+  let original = null;
+  if (body.in_reply_to_email_id) {
+    original = await env.DB.prepare('SELECT * FROM emails WHERE id = ?')
+      .bind(String(body.in_reply_to_email_id)).first();
+    if (!original || !aliasAllowed(auth.alias_patterns, original.receiver)) {
+      return err(404, 'not_found', 'Original email to reply to was not found');
+    }
+  }
+
+  const mailDomain = String(env.MAIL_DOMAIN || '').toLowerCase();
+  let from = String(body.from || body.from_alias || '').trim().toLowerCase();
+  if (!from && original) from = String(original.receiver || '').toLowerCase();
+  if (from && !from.includes('@')) from = `${from}@${mailDomain}`;
+  if (!EMAIL_RE.test(from)) return err(400, 'bad_request', 'Invalid sender address (from/from_alias)');
+  if (mailDomain && !from.endsWith(`@${mailDomain}`)) {
+    return err(400, 'bad_request', `Sender must be an @${mailDomain} address`);
+  }
+  if (!aliasAllowed(auth.alias_patterns, from)) {
+    return err(403, 'forbidden', 'Sender alias is outside this token\'s alias_patterns');
+  }
+
+  let toRaw = body.to;
+  if ((toRaw == null || toRaw === '') && original) toRaw = replyAddressFor(original);
+  const to = (Array.isArray(toRaw) ? toRaw : String(toRaw || '').split(/[,;]/))
+    .map(s => String(s).trim().toLowerCase()).filter(Boolean);
+  if (!to.length) return err(400, 'bad_request', 'Recipient (to) is required');
+  if (to.length > 5) return err(400, 'bad_request', 'Maximum 5 recipients');
+  if (to.some(addr => !EMAIL_RE.test(addr) || addr.length > 254)) {
+    return err(400, 'bad_request', 'One of the recipient addresses is invalid');
+  }
+
+  let subject = String(body.subject ?? '').replace(/[\r\n]+/g, ' ').trim();
+  if (!subject && original) {
+    const origSubject = String(original.subject || '').trim();
+    subject = /^re:/i.test(origSubject) ? origSubject : `Re: ${origSubject}`;
+  }
+  if (!subject) return err(400, 'bad_request', 'Subject is required');
+  if (subject.length > 200) return err(400, 'bad_request', 'Subject is at most 200 characters');
+
+  const text = String(body.text ?? '');
+  if (!text.trim()) return err(400, 'bad_request', 'Email body (text) is required');
+  if (text.length > 50_000) return err(400, 'bad_request', 'Email body is at most 50000 characters');
+
+  await ensureSentTable(env);
+  const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+  const dayAgo = new Date(Date.now() - 86400_000).toISOString();
+  const countSince = async since => {
+    const row = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM sent_emails WHERE token_id = ? AND created_at >= ?'
+    ).bind(auth.id, since).first();
+    return Number(row?.n || 0);
+  };
+  if (await countSince(hourAgo) >= SEND_LIMIT_HOUR) {
+    return err(429, 'send_rate_limited', `Send limit of ${SEND_LIMIT_HOUR} emails/hour for this token reached`);
+  }
+  if (await countSince(dayAgo) >= SEND_LIMIT_DAY) {
+    return err(429, 'send_rate_limited', `Send limit of ${SEND_LIMIT_DAY} emails/day for this token reached`);
+  }
+
+  const headers = {};
+  const originalMessageId = original?.message_id || null;
+  if (originalMessageId) {
+    headers['In-Reply-To'] = originalMessageId;
+    headers.References = originalMessageId;
+  }
+  const payload = { from, to, subject, text };
+  if (Object.keys(headers).length) payload.headers = headers;
+
+  let providerId = null;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${sendCfg.apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const detail = String(data.message || data.name || 'request rejected')
+        .split(sendCfg.apiKey).join('[secret]').slice(0, 300);
+      return err(502, 'provider_error', `Resend rejected the send (HTTP ${res.status}): ${detail}`);
+    }
+    providerId = data.id || null;
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+    return err(502, 'provider_unreachable', timedOut
+      ? 'Resend did not answer within 15 seconds; the email was not sent'
+      : 'Could not reach Resend; the email was not sent');
+  }
+
+  const sent = {
+    id: crypto.randomUUID(), provider: sendCfg.provider, provider_id: providerId,
+    from_addr: from, to_addrs: JSON.stringify(to), subject, body_text: text,
+    in_reply_to: originalMessageId, refs: originalMessageId,
+    token_id: auth.id, token_name: auth.name, status: 'sent', created_at: nowIso(),
+  };
+  let stored = true;
+  try {
+    await env.DB.prepare(`INSERT INTO sent_emails
+      (id, provider, provider_id, from_addr, to_addrs, subject, body_text, in_reply_to, refs, token_id, token_name, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(sent.id, sent.provider, sent.provider_id, sent.from_addr, sent.to_addrs, sent.subject,
+        sent.body_text, sent.in_reply_to, sent.refs, sent.token_id, sent.token_name, sent.status,
+        sent.created_at).run();
+  } catch (e) {
+    stored = false;
+    console.error('sent_emails insert failed after provider accepted', e);
+  }
+  await audit(env, request, auth, 'email.send', 'sent_email', sent.id,
+    { from, to, subject, provider_id: providerId, stored });
+  return json({ ok: true, stored, sent: publicSent(sent) }, 201);
+}
+async function listSent(request, env, auth) {
+  await ensureSentTable(env);
+  const url = new URL(request.url);
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+  const q = url.searchParams.get('q')?.trim().toLowerCase();
+  const where = [], binds = [];
+  if (q) {
+    where.push('(lower(subject) LIKE ? OR lower(from_addr) LIKE ? OR lower(to_addrs) LIKE ? OR lower(body_text) LIKE ?)');
+    const like = `%${q.replace(/[%_]/g, '\\$&')}%`;
+    binds.push(like, like, like, like);
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM sent_emails ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+     ORDER BY created_at DESC LIMIT ?`
+  ).bind(...binds, Math.min(500, limit * 5)).all();
+  const allowed = results.filter(r => aliasAllowed(auth.alias_patterns, r.from_addr)).slice(0, limit);
+  return json({ sent: allowed.map(r => publicSent(r, false)), count: allowed.length, limit });
+}
+async function getSent(env, auth, id) {
+  await ensureSentTable(env);
+  const row = await env.DB.prepare('SELECT * FROM sent_emails WHERE id = ?').bind(id).first();
+  if (!row || !aliasAllowed(auth.alias_patterns, row.from_addr)) return null;
+  return publicSent(row);
+}
+
 const openApi = {
   openapi: '3.1.0',
-  info: { title: 'Catch-all Inbox API', version: '1.0.0' },
+  info: { title: 'Catch-all Inbox API', version: '1.1.0' },
   servers: [{ url: '/' }],
   components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
   security: [{ bearer: [] }],
   paths: {
     '/api/health': { get: { summary: 'Health check', security: [], responses: { 200: { description: 'OK' } } } },
-    '/api/me': { get: { summary: 'Token identity and scopes', responses: { 200: { description: 'OK' } } } },
+    '/api/me': { get: { summary: 'Token identity, scopes, and send configuration', responses: { 200: { description: 'OK' } } } },
     '/api/emails': { get: { summary: 'List/search email', parameters: [
       { name: 'q', in: 'query', schema: { type: 'string' } },
       { name: 'receiver', in: 'query', schema: { type: 'string' } },
@@ -232,6 +453,9 @@ const openApi = {
     },
     '/api/tokens/{id}': { delete: { summary: 'Revoke token (admin)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'OK' } } } },
     '/api/audit': { get: { summary: 'Audit log (admin)', responses: { 200: { description: 'OK' } } } },
+    '/api/send': { post: { summary: 'Send email via the configured provider (send scope; 503 when the MAIL_SEND_API_KEY secret is not installed)', responses: { 201: { description: 'Sent and stored in the Sent folder' }, 403: { description: 'No send scope / alias outside pattern' }, 429: { description: 'Limit of 20/hour or 90/day per token' }, 503: { description: 'send_not_configured' } } } },
+    '/api/sent': { get: { summary: 'List sent email (read/send scope)', responses: { 200: { description: 'OK' } } } },
+    '/api/sent/{id}': { get: { summary: 'Sent email detail', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }], responses: { 200: { description: 'OK' } } } },
   },
 };
 
@@ -242,7 +466,27 @@ async function api(request, env) {
   const auth = await authenticate(request, env);
   if (!auth) return err(401, 'unauthorized', 'Token is invalid, expired, or revoked');
   if (rateLimited(request, auth)) return err(429, 'rate_limited', 'Too many requests');
-  if (url.pathname === '/api/me') return json({ token: publicToken(auth) });
+  if (url.pathname === '/api/me') {
+    const sendCfg = sendConfig(env);
+    return json({
+      token: publicToken(auth),
+      send_configured: sendCfg.configured,
+      send_provider: sendCfg.provider,
+      can_send: sendCfg.configured && hasScope(auth, 'send'),
+      mail_domain: env.MAIL_DOMAIN || null,
+    });
+  }
+  if (url.pathname === '/api/send' && request.method === 'POST') return sendEmail(request, env, auth);
+  if (url.pathname === '/api/sent' && request.method === 'GET') {
+    if (!hasScope(auth, 'read') && !hasScope(auth, 'send')) return err(403, 'forbidden', 'Read or send scope required');
+    return listSent(request, env, auth);
+  }
+  const sentMatch = url.pathname.match(/^\/api\/sent\/([^/]+)$/);
+  if (sentMatch && request.method === 'GET') {
+    if (!hasScope(auth, 'read') && !hasScope(auth, 'send')) return err(403, 'forbidden', 'Read or send scope required');
+    const sent = await getSent(env, auth, decodeURIComponent(sentMatch[1]));
+    return sent ? json({ sent }) : err(404, 'not_found', 'Sent email not found');
+  }
   if (url.pathname.startsWith('/api/tokens')) return tokenRoutes(request, env, auth, url.pathname);
   if (url.pathname === '/api/audit' && request.method === 'GET') {
     if (!hasScope(auth, 'admin')) return err(403, 'forbidden', 'Admin scope required');
@@ -318,13 +562,14 @@ export async function handleEmail(message, env) {
   }
   const parsed = await PostalMime.parse(raw);
   const receiver = String(message.to || '').toLowerCase();
-  const sender = String(message.from || parsed.from?.address || '').toLowerCase();
+  const sender = String(parsed.from?.address || message.from || '').toLowerCase();
   const id = crypto.randomUUID();
   const headers = {};
-  for (const name of ['message-id', 'date', 'reply-to', 'authentication-results', 'dkim-signature', 'spf', 'x-mailer']) {
+  for (const name of ['message-id', 'date', 'from', 'reply-to', 'authentication-results', 'dkim-signature', 'spf', 'x-mailer']) {
     const value = message.headers?.get?.(name);
     if (value) headers[name] = value.slice(0, name === 'dkim-signature' ? 200 : 2000);
   }
+  if (message.from) headers['envelope-from'] = String(message.from).toLowerCase();
   await env.DB.prepare(`INSERT INTO emails
     (id, message_id, receiver, receiver_local, sender, sender_name, subject, body_text, body_html, headers_json, raw_size)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)

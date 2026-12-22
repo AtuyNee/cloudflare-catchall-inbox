@@ -37,6 +37,7 @@
         <p class="site-sub">kotak surat catch-all, dijaga Mikan si kucing pos</p>
       </div>
       <nav class="banner-actions hidden" id="topbar-actions" aria-label="Aksi inbox">
+        <button id="compose-btn" class="link-btn bracket hidden" type="button">tulis</button>
         <button id="refresh" class="link-btn bracket" type="button"><span id="refresh-label">muat ulang</span></button>
         <button id="menu-btn" class="link-btn bracket" type="button" aria-haspopup="dialog"><span class="lbl-long">pengaturan</span><span class="lbl-short">menu</span></button>
       </nav>
@@ -128,6 +129,7 @@
               <table class="grid-table keys">
                 <tbody>
                   <tr><th scope="row"><kbd>/</kbd></th><td>cari</td></tr>
+                  <tr><th scope="row"><kbd>c</kbd></th><td>tulis surat (bila kirim aktif)</td></tr>
                   <tr><th scope="row"><kbd>j</kbd> <kbd>k</kbd></th><td>surat berikut / sebelumnya</td></tr>
                   <tr><th scope="row"><kbd>Esc</kbd></th><td>tutup surat</td></tr>
                 </tbody>
@@ -138,10 +140,14 @@
 
         <section class="mod pane-list" id="pane-list" aria-labelledby="list-title">
           <h2 class="mod-h"><span id="list-title">Kotak masuk</span><span id="live-state" class="live-state"></span></h2>
+          <nav class="tabs folder-tabs hidden" id="folder-tabs" aria-label="Folder">
+            <button class="tab" id="folder-inbox" type="button" aria-pressed="true">Kotak masuk</button>
+            <button class="tab" id="folder-sent" type="button" aria-pressed="false">Terkirim</button>
+          </nav>
           <nav class="tabs" id="chips" aria-label="Filter cepat"></nav>
           <p id="status" class="status" role="status"></p>
           <div class="list-wrap">
-            <div class="list-head" aria-hidden="true"><span>Pengirim / subjek</span><span>Waktu, kode</span></div>
+            <div class="list-head" aria-hidden="true"><span id="list-head-main">Pengirim / subjek</span><span id="list-head-side">Waktu, kode</span></div>
             <div id="email-list" class="email-list" aria-label="Daftar email"></div>
             <button id="new-pill" class="new-pill hidden" type="button"></button>
           </div>
@@ -159,6 +165,32 @@
             </div>
           </div>
           <div id="detail" class="detail hidden"></div>
+          <div id="compose" class="compose hidden">
+            <div class="detail-bar">
+              <button class="link-btn back-link" id="compose-back" type="button">« Batal</button>
+              <span class="crumbs" id="compose-title">Tulis surat</span>
+              <span class="spacer"></span>
+            </div>
+            <form id="compose-form" class="compose-body" novalidate>
+              <p class="compose-hint" id="compose-hint">Surat dikirim lewat Resend dari alias domain ini. Balasan penerima masuk lagi ke kotak masuk.</p>
+              <label for="compose-from">Dari</label>
+              <div class="from-row">
+                <input id="compose-from" type="text" placeholder="alias" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <span class="from-suffix mono" id="compose-domain">@example.com</span>
+              </div>
+              <label for="compose-to">Kepada <small class="muted">(maks. 5 alamat, pisahkan koma)</small></label>
+              <input id="compose-to" type="text" placeholder="nama@contoh.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <label for="compose-subject">Subjek</label>
+              <input id="compose-subject" type="text" maxlength="200" placeholder="Subjek surat">
+              <label for="compose-text">Isi surat</label>
+              <textarea id="compose-text" rows="14" maxlength="50000" placeholder="Tulis isi surat di sini…"></textarea>
+              <p id="compose-error" class="form-error" role="alert"></p>
+              <div class="compose-actions">
+                <button class="btn" id="compose-cancel" type="button">Batal</button>
+                <button class="btn btn-strong" id="compose-send" type="submit">Kirim surat</button>
+              </div>
+            </form>
+          </div>
         </article>
       </section>
     </main>
@@ -186,6 +218,7 @@
         <tbody>
           <tr><th scope="row">Masuk sebagai</th><td id="me-name"></td></tr>
           <tr><th scope="row">Izin</th><td id="me-scopes" class="mono"></td></tr>
+          <tr><th scope="row">Kirim email</th><td id="me-send"></td></tr>
         </tbody>
       </table>
       <fieldset class="group">
@@ -207,6 +240,8 @@
             <select name="scopes">
               <option value="read">Baca saja</option>
               <option value="read,delete">Baca dan hapus</option>
+              <option value="read,send">Baca dan kirim</option>
+              <option value="send">Kirim saja</option>
               <option value="admin">Admin</option>
             </select>
           </label>

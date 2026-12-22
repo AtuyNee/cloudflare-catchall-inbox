@@ -35,20 +35,21 @@
 Pakai alamat berbeda untuk setiap layanan — `github@example.com`, `shop@example.com`, `signup@example.com` — dan baca semuanya dari satu inbox web kecil, JSON API, atau CLI yang disertakan. Ini sangat berguna untuk kode verifikasi, alias pendaftaran, dan menjaga alamat kotak surat utamamu tidak tersebar di formulir acak.
 
 > [!IMPORTANT]
-> Ini inbox **penerima**. Ia tidak mengirim email, dan bukan pengganti penyedia kotak surat penuh. Siapa pun yang bisa mengirim email ke domain catch-all-mu bisa memasukkan pesan ke dalamnya, jadi lindungi kode aksesnya dan tinjau aturan Email Routing-mu dengan cermat.
+> Ini inbox yang **utamanya penerima**. Kirim/balas email bersifat opsional dan tetap mati sampai kamu menghubungkan provider pengiriman (lihat [Kirim & balas email](#️-kirim--balas-email-opsional)); ia bukan pengganti penyedia kotak surat penuh. Siapa pun yang bisa mengirim email ke domain catch-all-mu bisa memasukkan pesan ke dalamnya, jadi lindungi kode aksesnya dan tinjau aturan Email Routing-mu dengan cermat.
 
 ## ✨ Fitur
 
 - **Penerimaan catch-all** melalui Cloudflare Email Routing dan handler Worker `email()`.
 - **Inbox web** yang disajikan sebagai aset statis dari Worker yang sama, bergaya situs komunitas anime Web 1.0 (modul berborder, margin halaman, warna rata, maskot, counter digit, badge 88x31): pencarian, tab filter alias, salin OTP sekali ketuk dari daftar, muat ulang otomatis yang mempertahankan posisimu, detail mobile layar penuh, mode gelap, pintasan keyboard, pengelolaan token. Bahasa UI-nya Bahasa Indonesia.
 - **Render HTML yang lebih aman**: HTML email ditampilkan dalam iframe sandbox tanpa skrip; gambar ditampilkan secara default dengan tombol sembunyikan gambar per email.
-- **JSON API + OpenAPI** untuk mendaftar, mencari, menunggu, membaca, dan menghapus email.
+- **Kirim & balas opsional** lewat API provider (saat ini Resend): tulis surat, balas sekali klik dengan header threading, folder Terkirim di D1, scope `send` dengan batas alias dan rate limit. Mati sampai kamu memasang secret generik `MAIL_SEND_API_KEY`.
+- **JSON API + OpenAPI** untuk mendaftar, mencari, menunggu, membaca, menghapus, dan (bila aktif) mengirim email.
 - **Endpoint tunggu long-poll** untuk alur kode verifikasi, plus CLI yang bisa menunggu lebih lama dengan polling.
 - **Dua jalur akses**:
   - satu secret Worker `ACCESS_CODE` bersama untuk pemakaian pribadi yang sederhana;
-  - token API berscope (`read`, `delete`, `admin`) dengan pola alias, kedaluwarsa, dan pencabutan.
+  - token API berscope (`read`, `delete`, `send`, `admin`) dengan pola alias, kedaluwarsa, dan pencabutan.
 - **Pembatasan alias** seperti `github.*`, `service@example.com`, `bank@*`, atau `*`.
-- **Log audit** untuk pembuatan/pencabutan token, penghapusan email, dan unduhan lampiran.
+- **Log audit** untuk pembuatan/pencabutan token, penghapusan email, unduhan lampiran, dan pengiriman.
 - **Pembersihan retensi** saat email masuk, dapat diatur dengan `RETENTION_DAYS`.
 - **Salinan terusan opsional** ke alamat tujuan terverifikasi dengan `FORWARD_COPY_TO`.
 - **Penyimpanan lampiran R2 opsional**. Tanpa R2, metadata lampiran disimpan tetapi isi berkasnya tidak.
@@ -77,12 +78,13 @@ flowchart LR
     CLI["CLI / skrip / agen AI"] --> API
     API --> D1
     API -.-> R2
+    API -.->|"kirim/balas opsional"| Provider["API provider pengiriman<br/>(Resend)"]
 ```
 
 Worker-nya punya dua titik masuk:
 
 - `email(message, env)` menerima email yang diarahkan, menguraikannya, menyimpan teks/HTML/header dan metadata lampiran di D1, secara opsional menyimpan isi lampiran di R2, dan secara opsional meneruskan salinannya.
-- `fetch(request, env)` menyajikan inbox statis dan JSON API `/api/*`.
+- `fetch(request, env)` menyajikan inbox statis dan JSON API `/api/*`. Bila provider pengiriman terkonfigurasi, ia juga mengirim/membalas lewat API provider dan menyimpan email terkirim di D1.
 
 ## 🚀 Mulai cepat: Deploy ke Cloudflare
 
@@ -184,12 +186,14 @@ npm run check
 | `RETENTION_DAYS` | `90` | Hapus email yang lebih tua dari ini saat email masuk. Atur `0` untuk mematikan pembersihan retensi. |
 | `ACCESS_CODE_SCOPES` | `read,delete,admin` | Scope yang diberikan ke `ACCESS_CODE` bersama. |
 | `FORWARD_COPY_TO` | kosong | Alamat tujuan terverifikasi opsional yang juga menerima salinan terusan. |
+| `MAIL_SEND_PROVIDER` | `resend` | Adapter provider pengiriman untuk fitur kirim/balas opsional. Baru `resend` yang terimplementasi; nilai tak dikenal membuat pengiriman mati dengan `503 send_provider_unsupported`. |
 
 ### Secret
 
 | Nama | Wajib | Kegunaan |
 | --- | --- | --- |
 | `ACCESS_CODE` | Ya, untuk login kode bersama | Kode acak panjang yang disimpan sebagai secret Worker. Siapa pun yang memilikinya menerima scope yang dikonfigurasi. |
+| `MAIL_SEND_API_KEY` | Tidak | API key generik provider pengiriman yang dipilih `MAIL_SEND_PROVIDER`. Tanpanya, pengiriman nonaktif. `RESEND_API_KEY` diterima sebagai nama fallback khusus Resend. |
 
 Atur atau rotasi dengan:
 
@@ -211,6 +215,128 @@ Untuk menyimpan isinya:
 
 Hanya lampiran yang diterima setelah R2 aktif yang isinya bisa diunduh.
 
+## ✉️ Kirim & balas email (opsional)
+
+Menerima email langsung jalan. **Mengirim bersifat opt-in**: hubungkan provider pengiriman email dan inbox menjadi dua arah — tombol **[tulis]**, tombol **[balas]** di setiap email dengan penerima/subjek/pengirim terisi otomatis plus header threading yang benar, dan folder **Terkirim** yang tersimpan di D1. Balasan atas email yang kamu kirim masuk lagi ke inbox catch-all yang sama.
+
+Provider dipilih lewat variabel `MAIL_SEND_PROVIDER` dan API key-nya disimpan di satu secret Worker **generik**, `MAIL_SEND_API_KEY`, supaya nama secret tidak terikat satu layanan. Yang sudah terimplementasi: **Resend**. Bila `MAIL_SEND_PROVIDER` menyebut provider yang belum ada adapternya, pengiriman tetap mati dan API menjawab `503 send_provider_unsupported`, bukan gagal diam-diam.
+
+> [!NOTE]
+> Tanpa secret itu, pengiriman nonaktif total: tidak ada UI tulis/balas/Terkirim, dan `POST /api/send` menjawab `503 send_not_configured`. Hal lain tidak berubah.
+
+### Langkah 1 — Buat akun provider dan verifikasi domain pengirim
+
+Contoh memakai Resend:
+
+1. Buat akun [Resend](https://resend.com) (tier gratis cukup untuk pemakaian pribadi) dan tambahkan domainmu di **Domains → Add Domain**. Pakai domain yang sama dengan `MAIL_DOMAIN`.
+2. Resend menampilkan record DNS yang harus ditambahkan di DNS Cloudflare zone-mu — biasanya record TXT **DKIM** (`resend._domainkey`), plus record CNAME terkait SPF untuk return path (misalnya `send` dan subdomain return-path/tracking). Salin nilai persis yang diberikan Resend; nilainya berbeda per akun dan region.
+3. Tambahkan record TXT **DMARC** bila belum punya, mulai dari mode pemantauan:
+   - Nama: `_dmarc`
+   - Nilai: `v=DMARC1; p=none;`
+4. Tunggu sampai Resend menandai domain **Verified** (biasanya beberapa menit).
+
+> [!WARNING]
+> Jangan sentuh record MX root atau record TXT SPF root yang dipasang Cloudflare Email Routing — itu yang menjaga penerimaan tetap jalan. Record pengiriman berada di subdomain (`resend._domainkey`, `send`, …) dan hidup berdampingan dengan Email Routing. Bila sudah punya record DMARC, pertahankan; jangan tambah yang kedua.
+
+### Langkah 2 — Buat API key khusus kirim
+
+Di Resend, buka **API Keys → Create API Key**:
+
+- Izin: **Sending access** (bukan Full access).
+- Pembatasan domain: hanya domain terverifikasimu.
+
+Salin key saat ditampilkan — hanya muncul sekali. Jangan pernah menempelnya ke repository ini, issue, atau chat.
+
+### Langkah 3 — Pasang key di Worker
+
+Jalur dashboard: **Cloudflare → Workers & Pages → Worker-mu → Settings → Variables and Secrets → Add**:
+
+1. Tipe: **Secret** (bukan Text/plaintext).
+2. Nama: `MAIL_SEND_API_KEY`
+3. Nilai: API key provider dari langkah 2.
+4. Simpan / deploy.
+
+Opsional, atur juga variabel biasa `MAIL_SEND_PROVIDER` (default `resend`). Untuk kompatibilitas, secret bernama `RESEND_API_KEY` diterima sebagai fallback khusus provider Resend, tetapi nama generik disarankan agar ganti provider nanti tidak perlu mengganti nama secret.
+
+Lewat Wrangler:
+
+```bash
+npx wrangler secret put MAIL_SEND_API_KEY
+```
+
+### Langkah 4 — Verifikasi aktif dan kirim tes pertama
+
+Cek konfigurasi lewat API:
+
+```bash
+curl -H "Authorization: Bearer $INBOX_CODE" "$INBOX_URL/api/me"
+```
+
+Harus terlihat `"send_configured": true`, `"can_send": true` (untuk token berscope `send` atau `admin`), dan `"send_provider": "resend"`. Lalu muat ulang inbox web: tombol **[tulis]**, tab **Terkirim**, dan tombol **[balas]** akan muncul.
+
+Kirim tes pertama **ke alias di domainmu sendiri** (misalnya `tes@example.com`) dari formulir tulis, lalu pastikan email itu muncul di folder Terkirim dan di kotak masuk, dengan DKIM/SPF/DMARC pass pada header yang diterima.
+
+### Siapa boleh mengirim: scope `send`
+
+- Mengirim butuh scope **`send`** (`admin` mencakupnya). Token lama yang hanya `read` tidak bisa mengirim.
+- Alamat pengirim harus di `MAIL_DOMAIN` **dan** cocok pola alias token, jadi token terbatas `github.*` hanya bisa mengirim sebagai `github.*@example.com`.
+- Rate limit: **20 kirim/jam dan 90/hari per token**, sengaja di bawah kuota tier gratis umumnya. Kelebihan kirim menjawab `429 send_rate_limited`.
+- Setiap pengiriman dicatat di log audit (`email.send`) dan disimpan di folder Terkirim, termasuk isi surat. Saat ini plain text saja: belum ada HTML, lampiran, CC/BCC, atau draf di server.
+- `ACCESS_CODE` bersama dengan scope default bisa mengirim sebagai **alias apa pun**. Bila kode itu dibagikan ke orang lain atau agen, lebih baik beri mereka token `send` terbatas alias terpisah (lihat [Model akses](#-model-akses)).
+
+Membuat token kirim terbatas alias:
+
+```bash
+curl -X POST "$INBOX_URL/api/tokens" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "name": "AI agent sender",
+    "scopes": ["read", "send"],
+    "alias_patterns": ["github.*"],
+    "expires_in_days": 30
+  }'
+```
+
+### Mengirim lewat API
+
+Surat baru (`from_alias` dilengkapi `@MAIL_DOMAIN`; maks. 5 penerima, subjek ≤ 200 karakter, isi ≤ 50.000 karakter):
+
+```bash
+curl -X POST "$INBOX_URL/api/send" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "from_alias": "github.service",
+    "to": "person@example.org",
+    "subject": "Halo",
+    "text": "Isi surat"
+  }'
+```
+
+Membalas email yang diterima — penerima, subjek `Re:`, alias pengirim, dan header threading `In-Reply-To`/`References` terisi dari email asal; field apa pun yang kamu kirim menimpa default-nya:
+
+```bash
+curl -X POST "$INBOX_URL/api/send" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "in_reply_to_email_id": "<id-dari-GET-/api/emails>",
+    "text": "Terima kasih sudah menulis — ini balasanku."
+  }'
+```
+
+Email terkirim bisa dibaca lewat `GET /api/sent` dan `GET /api/sent/:id` (scope `read` atau `send`, pola alias berlaku pada alamat pengirim). Respons `201` berarti provider menerima suratnya; itu bukan bukti penerima sudah membacanya.
+
+### Reputasi domain baru: wajar bila awalnya masuk spam
+
+Domain pengirim yang benar-benar baru **belum punya reputasi**, jadi email awal — terutama pesan tes yang sangat pendek, atau salinan yang diteruskan lagi ke Gmail — bisa masuk spam meski DKIM/SPF/DMARC semuanya pass. Itu normal dan biasanya membaik seiring kamu mengirim email sungguhan dan dibalas. Bantu prosesnya:
+
+- Tandai email tesmu **“Bukan spam”** di kotak surat penerima dan balas sekali, membuat thread dua arah.
+- Mulai dari pesan sungguhan yang substantif ke orang yang memang menantikannya; hindari kiriman massal atau identik.
+- Jaga volume tetap rendah di awal; rate limit bawaan sudah membantu.
+- Setelah beberapa minggu pengiriman bersih, pertimbangkan memperketat DMARC dari `p=none` ke `p=quarantine`.
+
 ## 🔑 Model akses
 
 ### Kode akses bersama
@@ -223,7 +349,7 @@ Ini nyaman, tetapi perlakukan seperti kata sandi. Jika scope defaultnya mencakup
 
 Untuk teman, skrip, atau agen AI, buat token terpisah dari panel admin UI web atau API. Token mendukung:
 
-- scope: `read`, `delete`, `admin` (`admin` mencakup yang lain);
+- scope: `read`, `delete`, `send`, `admin` (`admin` mencakup yang lain; `send` diperlukan untuk kirim/balas bila provider terkonfigurasi);
 - pola alias: `*`, `*@*`, `*@example.com`, `service@*`, `service@example.com`, `github.*`, atau local part persis;
 - kedaluwarsa opsional;
 - pencabutan;
@@ -272,7 +398,7 @@ Autentikasi: `Authorization: Bearer <ACCESS_CODE-atau-token>` atau `x-access-cod
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | publik | Pemeriksaan kesehatan dan domain email terkonfigurasi |
 | `GET` | `/api/openapi.json` | publik | Dokumen OpenAPI |
-| `GET` | `/api/me` | token apa pun | Identitas token saat ini, scope, dan pola alias |
+| `GET` | `/api/me` | token apa pun | Identitas token saat ini, scope, pola alias, dan konfigurasi kirim (`send_configured`, `can_send`, `send_provider`) |
 | `GET` | `/api/emails` | `read` | Daftar/cari email. Query: `q`, `receiver`, `sender`, `since`, `before`, `limit` |
 | `GET` | `/api/emails/wait` | `read` | Long-poll sampai 25 detik untuk email yang cocok |
 | `GET` | `/api/emails/:id` | `read` | Detail email lengkap dan metadata lampiran |
@@ -282,6 +408,9 @@ Autentikasi: `Authorization: Bearer <ACCESS_CODE-atau-token>` atau `x-access-cod
 | `POST` | `/api/tokens` | `admin` | Buat token berscope; plaintext ditampilkan sekali |
 | `DELETE` | `/api/tokens/:id` | `admin` | Cabut token |
 | `GET` | `/api/audit` | `admin` | Entri log audit terbaru |
+| `POST` | `/api/send` | `send` | Kirim atau balas (`in_reply_to_email_id`); `503 send_not_configured` bila key provider belum dipasang |
+| `GET` | `/api/sent` | `read`/`send` | Daftar/cari email terkirim |
+| `GET` | `/api/sent/:id` | `read`/`send` | Detail email terkirim |
 
 Contoh:
 
@@ -307,7 +436,7 @@ curl -X POST "$INBOX_URL/api/tokens" \
 ## 🔐 Keamanan dan privasi
 
 - **Isi email tinggal di D1.** Lindungi akun Cloudflare-mu dengan MFA dan batasi akses dashboard.
-- **Kode bersama itu berkuasa besar.** Utamakan token berscope, terbatas alias, dan berkedaluwarsa untuk orang lain dan otomasi.
+- **Kode bersama itu berkuasa besar.** Utamakan token berscope, terbatas alias, dan berkedaluwarsa untuk orang lain dan otomasi. Bila pengiriman aktif dan scope-nya default, siapa pun yang memegang kode bersama juga bisa **mengirim sebagai alias apa pun** di domainmu — beri token `send` terbatas alias saja, dan perlakukan API key provider seperti kata sandi (khusus kirim, terbatas domain).
 - **Token di-hash saat disimpan.** Token API plaintext ditampilkan sekali; simpan di pengelola kata sandi atau pengelola secret.
 - **UI menyimpan token di `sessionStorage` secara default**, jadi hilang saat tab ditutup; opsi "simpan di perangkat ini" pada formulir masuk beralih ke `localStorage` demi kenyamanan di perangkat sendiri.
 - **HTML email di-sandbox** (tanpa skrip). Gambar eksternal tampil secara default, artinya tracking pixel pengirim ikut termuat; tiap email punya tombol sembunyikan gambar bila kamu memilih tidak memuatnya.
@@ -366,6 +495,16 @@ npm run db:migrate:remote
 
 Untuk deploy manual, pastikan `database_id` di `wrangler.toml` adalah ID D1 asli, bukan placeholder.
 
+### Tombol tulis/balas tidak muncul, atau kirim mengembalikan `503`
+
+- `send_not_configured`: secret `MAIL_SEND_API_KEY` belum dipasang di Worker (atau terpasang sebagai Text/plaintext, bukan Secret). Lihat [Kirim & balas email](#️-kirim--balas-email-opsional) langkah 3, lalu cek `/api/me`.
+- `send_provider_unsupported`: `MAIL_SEND_PROVIDER` menyebut provider yang belum ada adapternya. Pakai `resend`.
+- Tombol tersembunyi padahal `send_configured` true: tokenmu tidak punya scope `send`/`admin` (`can_send` akan false).
+
+### Email terkirim masuk folder spam penerima
+
+Periksa dulu DKIM/SPF/DMARC pass pada header yang diterima. Bila pass, biasanya itu reputasi domain baru — lihat [Reputasi domain baru](#reputasi-domain-baru-wajar-bila-awalnya-masuk-spam). Tandai email tes “Bukan spam”, balas email itu, dan naikkan volume bertahap.
+
 ### Saya mengganti `MAIL_DOMAIN`, tetapi routing masih memakai domain lama
 
 `MAIL_DOMAIN` hanya label/nilai konfigurasi untuk UI dan endpoint health. Pengiriman sebenarnya dikendalikan aturan Email Routing di setiap zone Cloudflare.
@@ -380,7 +519,7 @@ Untuk deploy manual, pastikan `database_id` di `wrangler.toml` adalah ID D1 asli
 │   ├── styles.css
 │   └── banner.webp         # Banner personal opsional (1600x400), tidak disertakan
 ├── src/index.js            # API Worker fetch() + handler email()
-├── migrations/             # Skema D1
+├── migrations/             # Skema D1 (inbox + terkirim opsional)
 ├── scripts/
 │   ├── inbox.mjs           # Klien CLI
 │   └── bootstrap-admin.mjs # Bootstrap token admin opsional

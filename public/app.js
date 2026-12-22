@@ -11,6 +11,14 @@ const state = {
   knownIds: null,      // null = muatan pertama
   pushed: false,       // detail mobile masuk history?
   loading: false,
+  sendConfigured: false,
+  canSend: false,
+  mailDomain: '',
+  folder: 'inbox',     // 'inbox' | 'sent'
+  sent: [],
+  composeReplyId: null,
+  composeReturnId: null,
+  draftKept: false,
 };
 const AUTO_MS = 20000;
 
@@ -146,6 +154,7 @@ async function api(path, options = {}) {
   if (!res.ok) {
     const err = new Error(data.error?.message || `HTTP ${res.status}`);
     err.status = res.status;
+    err.code = data.error?.code || null;
     throw err;
   }
   return data;
@@ -163,6 +172,9 @@ async function login(token, remember) {
   state.token = token;
   const data = await api('/api/me');
   state.me = data.token;
+  state.sendConfigured = Boolean(data.send_configured);
+  state.canSend = Boolean(data.can_send);
+  state.mailDomain = data.mail_domain || '';
   if (remember) { localStorage.setItem('inbox-token', token); sessionStorage.removeItem('inbox-token'); }
   else { sessionStorage.setItem('inbox-token', token); localStorage.removeItem('inbox-token'); }
   $('#login-view').classList.add('hidden');
@@ -173,6 +185,13 @@ async function login(token, remember) {
   $('#admin-view').classList.toggle('hidden', !state.me.scopes.includes('admin'));
   $('#me-name').textContent = state.me.name;
   $('#me-scopes').textContent = state.me.scopes.join(', ');
+  $('#me-send').textContent = !state.sendConfigured
+    ? 'Belum diaktifkan (secret Resend belum dipasang)'
+    : state.canSend ? 'Aktif, sesi ini boleh mengirim' : 'Aktif, tapi token ini tanpa izin kirim';
+  // Semua UI kirim hanya tampil bila server terkonfigurasi dan token berhak.
+  $('#compose-btn').classList.toggle('hidden', !state.canSend);
+  $('#folder-tabs').classList.toggle('hidden', !state.canSend);
+  if (state.mailDomain) $('#compose-domain').textContent = `@${state.mailDomain}`;
   await loadEmails();
   if (state.me.scopes.includes('admin')) loadTokens().catch(() => {});
 }
@@ -180,6 +199,8 @@ function logout(message = '') {
   localStorage.removeItem('inbox-token');
   sessionStorage.removeItem('inbox-token');
   state.token = ''; state.me = null; state.emails = []; state.knownIds = null;
+  state.canSend = false; state.sendConfigured = false; state.folder = 'inbox'; state.sent = [];
+  $('#compose').classList.add('hidden');
   showLogin(message);
 }
 
@@ -405,6 +426,7 @@ function linkifiedText(text) {
   return box;
 }
 async function openEmail(id) {
+  $('#compose').classList.add('hidden');
   state.currentId = id;
   readIds.add(id); saveRead();
   renderList();
@@ -458,6 +480,11 @@ function renderDetail(email) {
   const subject = email.subject || '(Tanpa subjek)';
 
   const bar = detailBar(email);
+  if (state.canSend) {
+    const reply = button('balas', 'link-btn bracket', () => openCompose(email));
+    reply.setAttribute('aria-label', 'Balas email ini');
+    bar.append(reply);
+  }
   if (canDelete) {
     const del = button('hapus', 'link-btn bracket danger', async () => {
       const ok = await confirmDialog('Hapus email ini?', `"${subject}" akan dihapus permanen dari inbox bersama.`, 'Hapus');
@@ -597,14 +624,241 @@ function renderDetail(email) {
   page.append(foot);
 }
 
+/* ---------- folder Terkirim & tulis surat ---------- */
+function enterDetailPane() {
+  if (!document.body.classList.contains('detail-open')) {
+    document.body.classList.add('detail-open');
+    if (matchMedia('(max-width: 860px)').matches) {
+      history.pushState({ pane: true }, '');
+      state.pushed = true;
+    }
+  }
+  $('#pane-detail').scrollTop = 0;
+}
+function setFolder(folder) {
+  state.folder = folder;
+  $('#folder-inbox').setAttribute('aria-pressed', String(folder === 'inbox'));
+  $('#folder-sent').setAttribute('aria-pressed', String(folder === 'sent'));
+  $('#list-title').textContent = folder === 'sent' ? 'Terkirim' : 'Kotak masuk';
+  $('#list-head-main').textContent = folder === 'sent' ? 'Penerima / subjek' : 'Pengirim / subjek';
+  $('#list-head-side').textContent = folder === 'sent' ? 'Waktu' : 'Waktu, kode';
+  $('#live-state').classList.toggle('hidden', folder === 'sent');
+  $('#chips').classList.toggle('hidden', folder === 'sent');
+  $('#search').placeholder = folder === 'sent' ? 'Cari surat terkirim…' : 'Cari subjek, pengirim, isi…';
+  if (folder === 'sent') loadSent().catch(err => toast(err.message));
+  else loadEmails().catch(err => toast(err.message));
+}
+function refreshCurrent() {
+  return state.folder === 'sent' ? loadSent() : loadEmails();
+}
+async function loadSent() {
+  const params = new URLSearchParams({ limit: '100' });
+  if ($('#search').value.trim()) params.set('q', $('#search').value.trim());
+  const data = await api(`/api/sent?${params}`);
+  state.sent = data.sent;
+  renderSentList();
+  $('#status').textContent = `${data.count} surat terkirim, diperbarui ${clock(new Date())}`;
+}
+function renderSentList() {
+  const list = $('#email-list');
+  list.replaceChildren();
+  list.removeAttribute('aria-busy');
+  if (!state.sent.length) {
+    const box = el('div', null, 'notice');
+    box.append(el('strong', 'Belum ada surat terkirim'));
+    box.append(el('p', 'Surat yang kamu kirim dari sini akan tersimpan di folder ini.'));
+    box.append(button('Tulis surat', 'btn', () => openCompose()));
+    list.append(box);
+    return;
+  }
+  const ol = el('ol', null, 'rows');
+  for (const sent of state.sent) {
+    const selected = sent.id === state.currentId;
+    const li = el('li', null, `row row-read${selected ? ' active' : ''}`);
+    li.dataset.id = sent.id;
+    const open = button(null, 'row-open', () => openSent(sent.id));
+    if (selected) open.setAttribute('aria-current', 'true');
+    const main = el('span', null, 'row-main');
+    const line1 = el('span', null, 'row-line1');
+    line1.append(el('span', (sent.to_addrs || []).join(', ') || '—', 'row-sender'));
+    line1.append(el('span', aliasOf(sent.from_addr), 'tag'));
+    main.append(line1, el('span', sent.subject || '(Tanpa subjek)', 'row-subject'));
+    const preview = (sent.preview || '').replace(/\s+/g, ' ').trim();
+    if (preview) main.append(el('span', preview, 'row-preview'));
+    const side = el('span', null, 'row-side');
+    const time = el('time', fmtTime(sent.created_at), 'row-time');
+    if (sent.created_at) time.dateTime = sent.created_at;
+    time.title = fmtFull(sent.created_at);
+    side.append(time);
+    open.append(main, side);
+    li.append(open);
+    ol.append(li);
+  }
+  list.append(ol);
+}
+async function openSent(id) {
+  $('#compose').classList.add('hidden');
+  state.currentId = id;
+  renderSentList();
+  const detail = $('#detail');
+  $('#detail-empty').classList.add('hidden');
+  detail.classList.remove('hidden');
+  detail.replaceChildren(detailBar(null), el('p', 'Memuat surat terkirim…', 'detail-loading'));
+  enterDetailPane();
+  let sent;
+  try {
+    ({ sent } = await api(`/api/sent/${encodeURIComponent(id)}`));
+  } catch (err) {
+    if (state.currentId !== id) return;
+    detail.replaceChildren(detailBar(null), el('p', `Gagal membuka surat: ${err.message}`, 'detail-loading'));
+    return;
+  }
+  if (state.currentId !== id) return;
+  detail.replaceChildren();
+  const bar = detailBar(null);
+  bar.querySelector('.crumbs').textContent = 'Terkirim » ' + aliasOf(sent.from_addr);
+  const page = el('div', null, 'detail-body');
+  detail.append(bar, page);
+  page.append(el('h1', sent.subject || '(Tanpa subjek)', 'entry-title'));
+  const infoWrap = el('div', null, 'infobox-wrap');
+  const table = el('table', null, 'grid-table infobox');
+  const tbody = el('tbody');
+  const row = (label, value, mono) => {
+    const tr = el('tr');
+    const th = el('th', label); th.scope = 'row';
+    tr.append(th, el('td', value, mono ? 'mono' : null));
+    tbody.append(tr);
+  };
+  row('Dari', sent.from_addr || '—', true);
+  row('Untuk', (sent.to_addrs || []).join(', ') || '—', true);
+  row('Dikirim', fmtFull(sent.created_at));
+  row('Status', sent.status === 'sent' ? 'Diterima Resend untuk dikirim' : sent.status);
+  table.append(tbody);
+  infoWrap.append(table);
+  page.append(infoWrap);
+  const rule = el('p', null, 'star-rule');
+  rule.append(el('span', '☆ isi surat ☆'));
+  const bodyBox = el('div', null, 'body-box');
+  bodyBox.append(linkifiedText(sent.body_text || '(Tidak ada isi pesan)'));
+  page.append(rule, bodyBox);
+  const foot = el('p', null, 'entry-foot');
+  foot.append(document.createTextNode('Diterima layanan pengiriman bukan bukti surat sudah dibaca penerima.'));
+  if (sent.provider_id) {
+    foot.append(document.createTextNode(' ID Resend: '));
+    foot.append(el('span', sent.provider_id, 'mono'));
+  }
+  page.append(foot);
+}
+function openCompose(replyEmail = null) {
+  if (!state.canSend) return;
+  state.composeReturnId = replyEmail?.id || null;
+  state.composeReplyId = replyEmail?.id || null;
+  $('#compose-error').textContent = '';
+  if (replyEmail) {
+    state.draftKept = false;
+    $('#compose-title').textContent = 'Balas surat';
+    $('#compose-hint').textContent = `Membalas ${replyEmail.reply_to || replyEmail.sender} dari alias ${replyEmail.receiver}. Kutipan surat asal ada di bawah, hapus saja kalau tidak perlu.`;
+    $('#compose-from').value = aliasOf(replyEmail.receiver);
+    $('#compose-to').value = replyEmail.reply_to || replyEmail.sender || '';
+    const subject = (replyEmail.subject || '').trim();
+    $('#compose-subject').value = /^re:/i.test(subject) ? subject : `Re: ${subject}`;
+    const quote = (replyEmail.body_text || '').trim().split('\n').slice(0, 30)
+      .map(line => `> ${line}`).join('\n');
+    $('#compose-text').value = quote
+      ? `\n\n---\nPada ${fmtFull(replyEmail.received_at)}, ${replyEmail.reply_to || replyEmail.sender} menulis:\n${quote}`
+      : '';
+  } else if (!state.draftKept) {
+    $('#compose-title').textContent = 'Tulis surat';
+    $('#compose-hint').textContent = 'Surat dikirim lewat Resend dari alias domain ini. Balasan penerima masuk lagi ke kotak masuk.';
+    if (!$('#compose-from').value.trim()) {
+      const topAlias = state.emails.length ? aliasOf(state.emails[0].receiver) : '';
+      $('#compose-from').value = topAlias;
+    }
+    $('#compose-to').value = '';
+    $('#compose-subject').value = '';
+    $('#compose-text').value = '';
+  } else {
+    $('#compose-title').textContent = 'Tulis surat';
+    $('#compose-hint').textContent = 'Draf sebelumnya masih tersimpan di formulir ini.';
+  }
+  $('#detail').classList.add('hidden');
+  $('#detail-empty').classList.add('hidden');
+  $('#compose').classList.remove('hidden');
+  enterDetailPane();
+  const focusEl = $('#compose-to').value ? $('#compose-text') : $('#compose-to');
+  focusEl.focus();
+  if (focusEl.id === 'compose-text') focusEl.setSelectionRange(0, 0);
+}
+function closeCompose(fromPop = false) {
+  const hadText = $('#compose-text').value.trim() || $('#compose-subject').value.trim();
+  state.draftKept = Boolean(hadText) && !state.composeReplyId;
+  $('#compose').classList.add('hidden');
+  const returningToDetail = (state.composeReturnId && state.current?.id === state.composeReturnId)
+    || (state.currentId && state.folder === 'sent');
+  if (returningToDetail) $('#detail').classList.remove('hidden');
+  else $('#detail-empty').classList.remove('hidden');
+  state.composeReplyId = null;
+  state.composeReturnId = null;
+  // Batal dari balasan kembali ke isi surat asal; tombol kembali browser
+  // (fromPop) menutup panel sekalian ke daftar.
+  if (!returningToDetail || fromPop) closeDetail(fromPop);
+}
+async function submitCompose(e) {
+  e.preventDefault();
+  const fromAlias = $('#compose-from').value.trim().replace(/@.*$/, '');
+  const to = $('#compose-to').value.split(/[,;]/).map(s => s.trim()).filter(Boolean);
+  const subject = $('#compose-subject').value.trim();
+  const text = $('#compose-text').value;
+  const fail = message => { $('#compose-error').textContent = message; };
+  $('#compose-error').textContent = '';
+  if (!fromAlias) return fail('Alias pengirim belum diisi.');
+  if (!to.length) return fail('Penerima belum diisi.');
+  if (to.length > 5) return fail('Maksimal 5 penerima.');
+  if (!subject) return fail('Subjek belum diisi.');
+  if (!text.trim()) return fail('Isi surat masih kosong.');
+  const from = state.mailDomain ? `${fromAlias}@${state.mailDomain}` : fromAlias;
+  const ok = await confirmDialog('Kirim surat ini?',
+    `Dari ${from} kepada ${to.join(', ')}. Subjek: "${subject}". Surat terkirim tidak bisa ditarik kembali.`,
+    'Kirim sekarang', false);
+  if (!ok) return;
+  const sendBtn = $('#compose-send');
+  sendBtn.disabled = true;
+  sendBtn.textContent = 'Mengirim…';
+  try {
+    const data = await api('/api/send', {
+      method: 'POST',
+      body: JSON.stringify({
+        from_alias: fromAlias, to, subject, text,
+        ...(state.composeReplyId ? { in_reply_to_email_id: state.composeReplyId } : {}),
+      }),
+    });
+    state.draftKept = false;
+    state.composeReplyId = null;
+    state.composeReturnId = null;
+    $('#compose').classList.add('hidden');
+    toast('Surat terkirim, Mikan simpan salinannya di Terkirim ♡');
+    mascotSay('Suratnya sudah berangkat. Balasannya nanti masuk ke kotak masuk, Mikan kabari.');
+    setFolder('sent');
+    if (data.sent?.id) openSent(data.sent.id);
+  } catch (err) {
+    fail(err.code === 'send_not_configured'
+      ? 'Pengiriman belum diaktifkan di server (secret Resend belum dipasang). Drafmu tetap di sini.'
+      : `Gagal mengirim: ${err.message}. Drafmu tetap di sini, coba lagi setelah diperbaiki.`);
+  } finally {
+    sendBtn.disabled = false;
+    sendBtn.textContent = 'Kirim surat';
+  }
+}
+
 /* ---------- dialog ---------- */
-function confirmDialog(title, text, okLabel = 'Ya, lanjutkan') {
+function confirmDialog(title, text, okLabel = 'Ya, lanjutkan', danger = true) {
   return new Promise(resolve => {
     const dlg = $('#confirm-dialog');
     let result = false;
     $('#confirm-title').textContent = title;
     $('#confirm-text').textContent = text;
     $('#confirm-ok').textContent = okLabel;
+    $('#confirm-ok').className = danger ? 'btn btn-danger' : 'btn btn-strong';
     $('#confirm-ok').onclick = () => { result = true; dlg.close(); };
     $('#confirm-cancel').onclick = () => dlg.close();
     dlg.onclose = () => { dlg.onclose = null; resolve(result); };
@@ -672,7 +926,13 @@ $('#toggle-token').onclick = () => {
 };
 $('#logout').onclick = () => { $('#menu-dialog').close(); logout(); };
 $('#menu-btn').onclick = () => $('#menu-dialog').showModal();
-$('#refresh').onclick = () => loadEmails().catch(err => toast(err.message));
+$('#refresh').onclick = () => refreshCurrent().catch(err => toast(err.message));
+$('#compose-btn').onclick = () => openCompose();
+$('#folder-inbox').onclick = () => { if (state.folder !== 'inbox') setFolder('inbox'); };
+$('#folder-sent').onclick = () => { if (state.folder !== 'sent') setFolder('sent'); };
+$('#compose-form').onsubmit = submitCompose;
+$('#compose-cancel').onclick = () => closeCompose();
+$('#compose-back').onclick = () => closeCompose();
 
 const syncFilterBtn = () => $('#filter-btn').classList.toggle('on', Boolean($('#receiver').value.trim()));
 $('#filter-btn').onclick = () => {
@@ -694,13 +954,13 @@ for (const id of ['#search', '#receiver']) {
   $(id).addEventListener('input', () => {
     syncFilterBtn();
     clearTimeout(debounce);
-    debounce = setTimeout(() => loadEmails().catch(err => toast(err.message)), 350);
+    debounce = setTimeout(() => refreshCurrent().catch(err => toast(err.message)), 350);
   });
 }
 $('#search-form').onsubmit = e => {
   e.preventDefault();
   clearTimeout(debounce);
-  loadEmails().catch(err => toast(err.message));
+  refreshCurrent().catch(err => toast(err.message));
 };
 
 /* Muat ulang otomatis: hanya saat tab terlihat & sudah masuk. */
@@ -719,10 +979,11 @@ autoBox.onchange = () => {
 syncLive();
 setInterval(() => {
   if (!autoBox.checked || !state.me || document.hidden || state.loading) return;
+  if (state.folder !== 'inbox') return; // folder Terkirim tidak dimuat ulang sendiri
   loadEmails().catch(() => {});
 }, AUTO_MS);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && autoBox.checked && state.me) loadEmails().catch(() => {});
+  if (!document.hidden && autoBox.checked && state.me && state.folder === 'inbox') loadEmails().catch(() => {});
 });
 
 $('#token-form').onsubmit = async e => {
@@ -747,15 +1008,18 @@ $('#token-form').onsubmit = async e => {
 
 /* Tombol kembali Android / browser menutup detail, bukan keluar inbox. */
 addEventListener('popstate', () => {
-  if (document.body.classList.contains('detail-open')) closeDetail(true);
+  if (!$('#compose').classList.contains('hidden')) closeCompose(true);
+  else if (document.body.classList.contains('detail-open')) closeDetail(true);
 });
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return; // dialog menangani tombolnya sendiri
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
   if (e.key === '/' && !typing && state.me) { e.preventDefault(); $('#search').focus(); }
-  if (e.key === 'Escape' && document.body.classList.contains('detail-open')) closeDetail();
-  if ((e.key === 'j' || e.key === 'k') && !typing && state.me) {
+  if (e.key === 'c' && !typing && state.me && state.canSend) { e.preventDefault(); openCompose(); }
+  if (e.key === 'Escape' && !$('#compose').classList.contains('hidden')) closeCompose();
+  else if (e.key === 'Escape' && document.body.classList.contains('detail-open')) closeDetail();
+  if ((e.key === 'j' || e.key === 'k') && !typing && state.me && state.folder === 'inbox') {
     const emails = visibleEmails();
     if (!emails.length) return;
     const idx = emails.findIndex(em => em.id === state.currentId);

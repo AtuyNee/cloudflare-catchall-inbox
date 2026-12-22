@@ -55,3 +55,11 @@ test('scoped token cannot see other aliases or delete', async () => {
   assert.equal((await call(`/api/tokens/${created.metadata.id}`,undefined,{method:'DELETE'})).status,200);
   assert.equal((await call('/api/emails',created.token)).status,401);
 });
+
+test('sender comes from the From header, envelope bounce stored separately', async () => {
+  const {env,DB}=await setup();
+  const m=message(); m.from='0106abc@rsend.example.com';
+  await handleEmail(m,env);
+  assert.equal(DB.emails[0].sender,'sender@example.com');
+  assert.equal(JSON.parse(DB.emails[0].headers_json)['envelope-from'],'0106abc@rsend.example.com');
+});

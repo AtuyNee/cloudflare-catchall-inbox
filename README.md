@@ -35,20 +35,21 @@
 Use a different address for every service — `github@example.com`, `shop@example.com`, `signup@example.com` — and read everything from one small web inbox, a JSON API, or the included CLI. It is especially handy for verification codes, sign-up aliases, and keeping your main mailbox address out of random forms.
 
 > [!IMPORTANT]
-> This is a **receiving** inbox. It does not send email, and it is not a replacement for a full mailbox provider. Anyone who can send mail to your catch-all domain can put messages in it, so protect the access code and review your Email Routing rules carefully.
+> This is a **receiving-first** inbox. Sending/replying is optional and stays off until you connect a sending provider (see [Sending & replying](#️-sending--replying-optional)); it is not a replacement for a full mailbox provider. Anyone who can send mail to your catch-all domain can put messages in it, so protect the access code and review your Email Routing rules carefully.
 
 ## ✨ Features
 
 - **Catch-all receiving** through Cloudflare Email Routing and a Worker `email()` handler.
 - **Web inbox** served as static assets from the same Worker, styled as a Web 1.0 anime community site (bordered modules, page margins, flat colors, a mascot, digit counters, 88x31 badges): search, alias filter tabs, one-tap OTP copy from the list, auto-refresh that preserves your place, full-screen mobile detail, dark mode, keyboard shortcuts, token management. UI language is Indonesian.
 - **Safer HTML rendering**: email HTML is shown in a sandboxed iframe without scripts; images are shown by default with a per-email hide-images toggle.
-- **JSON API + OpenAPI** for listing, searching, waiting for, reading, and deleting email.
+- **Optional sending & replying** through a provider API (Resend today): compose, one-click reply with threading headers, Sent folder in D1, `send` scope with alias limits and rate limits. Off until you install the generic `MAIL_SEND_API_KEY` secret.
+- **JSON API + OpenAPI** for listing, searching, waiting for, reading, deleting, and (when enabled) sending email.
 - **Long-poll wait endpoint** for verification-code workflows, plus a CLI that can wait longer by polling.
 - **Two access paths**:
   - one shared `ACCESS_CODE` Worker secret for simple personal use;
-  - scoped API tokens (`read`, `delete`, `admin`) with alias patterns, expiry, and revocation.
+  - scoped API tokens (`read`, `delete`, `send`, `admin`) with alias patterns, expiry, and revocation.
 - **Alias restrictions** such as `github.*`, `service@example.com`, `bank@*`, or `*`.
-- **Audit log** for token creation/revocation, email deletion, and attachment downloads.
+- **Audit log** for token creation/revocation, email deletion, attachment downloads, and sends.
 - **Retention cleanup** during ingestion, configurable with `RETENTION_DAYS`.
 - **Optional forwarded copy** to a verified destination address with `FORWARD_COPY_TO`.
 - **Optional R2 attachment storage**. Without R2, attachment metadata is kept but file contents are not stored.
@@ -77,12 +78,13 @@ flowchart LR
     CLI["CLI / scripts / AI agent"] --> API
     API --> D1
     API -.-> R2
+    API -.->|"optional send/reply"| Provider["Sending provider API<br/>(Resend)"]
 ```
 
 The Worker has two entry points:
 
 - `email(message, env)` receives routed mail, parses it, stores text/HTML/headers and attachment metadata in D1, optionally stores attachment contents in R2, and optionally forwards a copy.
-- `fetch(request, env)` serves the static inbox and the `/api/*` JSON API.
+- `fetch(request, env)` serves the static inbox and the `/api/*` JSON API. When a sending provider is configured, it also sends/replies through the provider API and stores sent mail in D1.
 
 ## 🚀 Quick start: Deploy to Cloudflare
 
@@ -184,12 +186,14 @@ npm run check
 | `RETENTION_DAYS` | `90` | Delete email older than this during ingestion. Set `0` to disable retention cleanup. |
 | `ACCESS_CODE_SCOPES` | `read,delete,admin` | Scopes granted to the shared `ACCESS_CODE`. |
 | `FORWARD_COPY_TO` | empty | Optional verified destination address that also receives a forwarded copy. |
+| `MAIL_SEND_PROVIDER` | `resend` | Sending provider adapter for the optional send/reply feature. Only `resend` is implemented; unknown values keep sending off with `503 send_provider_unsupported`. |
 
 ### Secrets
 
 | Name | Required | Purpose |
 | --- | --- | --- |
 | `ACCESS_CODE` | Yes, for shared-code login | Long random code stored as a Worker secret. Anyone with it receives the configured scopes. |
+| `MAIL_SEND_API_KEY` | No | Generic API key of the sending provider selected by `MAIL_SEND_PROVIDER`. Without it, sending is disabled. `RESEND_API_KEY` is accepted as a fallback name for Resend only. |
 
 Set or rotate it with:
 
@@ -211,6 +215,128 @@ To store contents:
 
 Only attachments received after R2 is enabled will have downloadable contents.
 
+## ✉️ Sending & replying (optional)
+
+Receiving works out of the box. **Sending is opt-in**: connect an email-sending provider and the inbox becomes two-way — a **[tulis]** (compose) button, a **[balas]** (reply) button on every email with recipient/subject/sender pre-filled and proper threading headers, and a **Terkirim** (Sent) folder stored in D1. Replies to your sent mail land back in the same catch-all inbox.
+
+The provider is selected with the `MAIL_SEND_PROVIDER` variable and its API key lives in one **generic** Worker secret, `MAIL_SEND_API_KEY`, so the secret name is not tied to a single service. Currently implemented: **Resend**. If `MAIL_SEND_PROVIDER` names a provider without an adapter yet, sending stays off and the API answers `503 send_provider_unsupported` instead of failing silently.
+
+> [!NOTE]
+> Without the secret, sending is completely disabled: no compose/reply/Sent UI, and `POST /api/send` answers `503 send_not_configured`. Nothing else changes.
+
+### Step 1 — Create a provider account and verify your sending domain
+
+Using Resend as the example:
+
+1. Create a [Resend](https://resend.com) account (the free tier is enough for personal use) and add your domain under **Domains → Add Domain**. Use the same domain as `MAIL_DOMAIN`.
+2. Resend shows DNS records to add in Cloudflare DNS for your zone — typically a **DKIM** TXT record (`resend._domainkey`), plus SPF-related CNAME records for the return path (for example `send` and a tracking/return-path subdomain). Copy the exact values Resend gives you; they differ per account and region.
+3. Add a **DMARC** TXT record if you do not have one yet, starting in monitoring mode:
+   - Name: `_dmarc`
+   - Value: `v=DMARC1; p=none;`
+4. Wait until Resend marks the domain **Verified** (usually minutes).
+
+> [!WARNING]
+> Do **not** touch the root MX records or the root SPF TXT record that Cloudflare Email Routing installed — those keep receiving working. Sending records live on subdomains (`resend._domainkey`, `send`, …) and coexist with Email Routing. If you already have a DMARC record, keep it; do not add a second one.
+
+### Step 2 — Create a sending-only API key
+
+In Resend, go to **API Keys → Create API Key**:
+
+- Permission: **Sending access** (not Full access).
+- Domain restriction: your verified domain only.
+
+Copy the key when it is shown — it is displayed once. Never paste it into this repository, an issue, or a chat.
+
+### Step 3 — Install the key on the Worker
+
+Dashboard path: **Cloudflare → Workers & Pages → your Worker → Settings → Variables and Secrets → Add**:
+
+1. Type: **Secret** (not plaintext Text).
+2. Name: `MAIL_SEND_API_KEY`
+3. Value: the provider API key from step 2.
+4. Save / deploy.
+
+Optionally also set the plain variable `MAIL_SEND_PROVIDER` (default `resend`). For backwards compatibility, a secret named `RESEND_API_KEY` is accepted as a fallback when the provider is Resend, but the generic name is recommended so switching providers later does not require renaming secrets.
+
+With Wrangler instead:
+
+```bash
+npx wrangler secret put MAIL_SEND_API_KEY
+```
+
+### Step 4 — Verify it is active and send a first test
+
+Check the configuration through the API:
+
+```bash
+curl -H "Authorization: Bearer $INBOX_CODE" "$INBOX_URL/api/me"
+```
+
+You should see `"send_configured": true`, `"can_send": true` (for a token with the `send` or `admin` scope), and `"send_provider": "resend"`. Then reload the web inbox: the **[tulis]** button, **Terkirim** tab, and **[balas]** button appear.
+
+Send the first test **to an alias on your own domain** (for example `tes@example.com`) from the compose form, then confirm it shows up in both the Sent folder and the inbox, with DKIM/SPF/DMARC passing in the received headers.
+
+### Who may send: the `send` scope
+
+- Sending requires the **`send`** scope (`admin` implies it). Existing `read`-only tokens cannot send.
+- The sender address must be on `MAIL_DOMAIN` **and** match the token's alias patterns, so a token limited to `github.*` can only send as `github.*@example.com`.
+- Rate limit: **20 sends/hour and 90/day per token**, deliberately below typical free-tier quotas. Excess sends answer `429 send_rate_limited`.
+- Every send is written to the audit log (`email.send`) and stored in the Sent folder, including body text. Plain text only for now: no HTML, attachments, CC/BCC, or server-side drafts.
+- The shared `ACCESS_CODE` with default scopes can send as **any** alias. If you share the code with other people or agents, prefer separate alias-limited `send` tokens for them (see [Access model](#-access-model)).
+
+Create an alias-limited sending token:
+
+```bash
+curl -X POST "$INBOX_URL/api/tokens" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "name": "AI agent sender",
+    "scopes": ["read", "send"],
+    "alias_patterns": ["github.*"],
+    "expires_in_days": 30
+  }'
+```
+
+### Sending through the API
+
+New message (`from_alias` is completed with `@MAIL_DOMAIN`; max 5 recipients, subject ≤ 200 chars, body ≤ 50,000 chars):
+
+```bash
+curl -X POST "$INBOX_URL/api/send" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "from_alias": "github.service",
+    "to": "person@example.org",
+    "subject": "Hello",
+    "text": "Letter body"
+  }'
+```
+
+Reply to a received email — recipient, `Re:` subject, sender alias, and `In-Reply-To`/`References` threading headers are filled in from the original; any field you pass overrides the default:
+
+```bash
+curl -X POST "$INBOX_URL/api/send" \
+  -H "Authorization: Bearer $INBOX_CODE" \
+  -H "content-type: application/json" \
+  -d '{
+    "in_reply_to_email_id": "<id-from-GET-/api/emails>",
+    "text": "Thanks for writing — here is my reply."
+  }'
+```
+
+Sent mail is readable through `GET /api/sent` and `GET /api/sent/:id` (`read` or `send` scope, alias patterns apply to the sender address). A `201` response means the provider accepted the message; it is not proof the recipient read it.
+
+### New-domain reputation: expect some spam-folder landings
+
+A brand-new sending domain has **no reputation**, so early mail — especially very short test messages, or copies forwarded onward to Gmail — may land in spam even with DKIM/SPF/DMARC all passing. That is normal and usually improves as you send real mail and get replies. Help it along:
+
+- Mark your own test mail **“Not spam”** in the receiving mailbox and reply to it once, creating a two-way thread.
+- Start with real, substantive messages to people who expect them; avoid bulk or identical sends.
+- Keep volume low at first; the built-in rate limit already helps.
+- After a few weeks of clean sending, consider tightening DMARC from `p=none` to `p=quarantine`.
+
 ## 🔑 Access model
 
 ### Shared access code
@@ -223,7 +349,7 @@ This is convenient, but treat it like a password. If the default scopes include 
 
 For friends, scripts, or AI agents, create separate tokens from the web UI admin panel or the API. Tokens support:
 
-- scopes: `read`, `delete`, `admin` (`admin` implies the others);
+- scopes: `read`, `delete`, `send`, `admin` (`admin` implies the others; `send` is required to send/reply when a provider is configured);
 - alias patterns: `*`, `*@*`, `*@example.com`, `service@*`, `service@example.com`, `github.*`, or an exact local part;
 - optional expiry;
 - revocation;
@@ -272,7 +398,7 @@ Authentication: `Authorization: Bearer <ACCESS_CODE-or-token>` or `x-access-code
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | public | Health check and configured mail domain |
 | `GET` | `/api/openapi.json` | public | OpenAPI document |
-| `GET` | `/api/me` | any token | Current token identity, scopes, and alias patterns |
+| `GET` | `/api/me` | any token | Current token identity, scopes, alias patterns, and send configuration (`send_configured`, `can_send`, `send_provider`) |
 | `GET` | `/api/emails` | `read` | List/search email. Query: `q`, `receiver`, `sender`, `since`, `before`, `limit` |
 | `GET` | `/api/emails/wait` | `read` | Long-poll up to 25 seconds for a matching email |
 | `GET` | `/api/emails/:id` | `read` | Full email detail and attachment metadata |
@@ -282,6 +408,9 @@ Authentication: `Authorization: Bearer <ACCESS_CODE-or-token>` or `x-access-code
 | `POST` | `/api/tokens` | `admin` | Create a scoped token; plaintext shown once |
 | `DELETE` | `/api/tokens/:id` | `admin` | Revoke a token |
 | `GET` | `/api/audit` | `admin` | Recent audit log entries |
+| `POST` | `/api/send` | `send` | Send or reply (`in_reply_to_email_id`); `503 send_not_configured` when no provider key is installed |
+| `GET` | `/api/sent` | `read`/`send` | List/search sent email |
+| `GET` | `/api/sent/:id` | `read`/`send` | Sent email detail |
 
 Example:
 
@@ -307,7 +436,7 @@ curl -X POST "$INBOX_URL/api/tokens" \
 ## 🔐 Security and privacy
 
 - **Email contents live in D1.** Protect your Cloudflare account with MFA and limit dashboard access.
-- **The shared code is powerful.** Prefer scoped, alias-limited, expiring tokens for other people and automation.
+- **The shared code is powerful.** Prefer scoped, alias-limited, expiring tokens for other people and automation. With sending enabled and default scopes, anyone holding the shared code can also **send as any alias** on your domain — hand out alias-limited `send` tokens instead, and treat the provider API key like a password (sending-only, domain-restricted).
 - **Tokens are hashed at rest.** Plaintext API tokens are shown once; store them in a password manager or secret manager.
 - **The UI stores the token in `sessionStorage` by default**, so it disappears when the tab closes; the login form's "remember on this device" option switches to `localStorage` for convenience on your own devices.
 - **HTML email is sandboxed** (no scripts). External images are shown by default, which means sender tracking pixels load too; each email has a hide-images toggle if you prefer not to load them.
@@ -366,6 +495,16 @@ npm run db:migrate:remote
 
 For manual deploys, make sure `database_id` in `wrangler.toml` is the real D1 ID, not the placeholder.
 
+### Compose/reply buttons do not appear, or sending returns `503`
+
+- `send_not_configured`: the `MAIL_SEND_API_KEY` secret is not installed on the Worker (or was installed as plaintext Text instead of Secret). See [Sending & replying](#️-sending--replying-optional) step 3, then check `/api/me`.
+- `send_provider_unsupported`: `MAIL_SEND_PROVIDER` names a provider without an adapter yet. Use `resend`.
+- Buttons hidden but `send_configured` is true: your token lacks the `send`/`admin` scope (`can_send` will be false).
+
+### Sent mail lands in the recipient's spam folder
+
+Check DKIM/SPF/DMARC pass in the received headers first. If they pass, it is usually new-domain reputation — see [New-domain reputation](#new-domain-reputation-expect-some-spam-folder-landings). Mark test mail “Not spam”, reply to it, and ramp up gradually.
+
 ### I changed `MAIL_DOMAIN`, but routing still uses the old domain
 
 `MAIL_DOMAIN` is only a label/configuration value for the UI and health endpoint. Actual delivery is controlled by the Email Routing rules on each Cloudflare zone.
@@ -380,7 +519,7 @@ For manual deploys, make sure `database_id` in `wrangler.toml` is the real D1 ID
 │   ├── styles.css
 │   └── banner.webp         # Optional personal banner (1600x400), not included
 ├── src/index.js            # Worker fetch() API + email() handler
-├── migrations/             # D1 schema
+├── migrations/             # D1 schema (inbox + optional sent mail)
 ├── scripts/
 │   ├── inbox.mjs           # CLI client
 │   └── bootstrap-admin.mjs # Optional admin-token bootstrap

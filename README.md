@@ -1,5 +1,7 @@
 <div align="center">
 
+**English** | [Bahasa Indonesia](README.id.md)
+
 # 📬 Cloudflare Catch-all Inbox
 
 **Turn any address on your domain into a private, searchable inbox — powered by Cloudflare Email Routing, Workers, and D1.**
@@ -51,6 +53,10 @@ Use a different address for every service — `github@example.com`, `shop@exampl
 - **Optional forwarded copy** to a verified destination address with `FORWARD_COPY_TO`.
 - **Optional R2 attachment storage**. Without R2, attachment metadata is kept but file contents are not stored.
 - **No build step** for the UI and no database server to operate.
+
+## 🧩 Design skill included
+
+The Web 1.0 anime design language of this UI is documented as an agent skill at [`.claude/skills/retro-web1-anime-ux/SKILL.md`](.claude/skills/retro-web1-anime-ux/SKILL.md) — flat border play, page margins, no emboss, stable colors, moe essence, high-value UX, with VNDB/nyaa/4chan/Discuz/moe-desktop as references. Point Claude Code (or any SKILL.md-aware agent) at it to restyle the inbox or build sibling pages in the same language.
 
 ## 🎨 Make it yours: banner
 
@@ -303,8 +309,8 @@ curl -X POST "$INBOX_URL/api/tokens" \
 - **Email contents live in D1.** Protect your Cloudflare account with MFA and limit dashboard access.
 - **The shared code is powerful.** Prefer scoped, alias-limited, expiring tokens for other people and automation.
 - **Tokens are hashed at rest.** Plaintext API tokens are shown once; store them in a password manager or secret manager.
-- **The UI stores the token in `sessionStorage`**, not `localStorage`, so it disappears when the tab closes.
-- **HTML email is sandboxed.** External images are blocked by default to reduce tracking pixels and mixed-content surprises.
+- **The UI stores the token in `sessionStorage` by default**, so it disappears when the tab closes; the login form's "remember on this device" option switches to `localStorage` for convenience on your own devices.
+- **HTML email is sandboxed** (no scripts). External images are shown by default, which means sender tracking pixels load too; each email has a hide-images toggle if you prefer not to load them.
 - **No CORS is enabled.** Call the API from a CLI/server, not from a public website with an embedded token.
 - **Rate limiting is intentionally simple** in the Worker. For a public-facing deployment, consider Cloudflare WAF/rate-limiting rules for `/api/*`.
 - **Catch-all means catch-all.** Spam and misaddressed mail will arrive too. Retention cleanup helps, but this is not a spam-filtered mailbox.

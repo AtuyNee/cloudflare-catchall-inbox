@@ -33,7 +33,7 @@
     <header class="banner">
       <svg class="mascot mascot-s" role="img" aria-label="Mikan, kucing pos penjaga inbox"><use href="#mascot"/></svg>
       <div class="site">
-        <p class="site-title">example<span class="tld">.com</span></p>
+        <p class="site-title" id="site-title">example<span class="tld">.com</span></p>
         <p class="site-sub">kotak surat catch-all, dijaga Mikan si kucing pos</p>
       </div>
       <nav class="banner-actions hidden" id="topbar-actions" aria-label="Aksi inbox">
@@ -50,7 +50,7 @@
           <form id="login-form" class="mod">
             <h1 class="mod-h">Masuk ke inbox</h1>
             <div class="mod-b form-stack">
-              <p class="lead">Semua email ke alias apa pun di <span class="mono">@example.com</span> terkumpul di sini. Masukkan kode akses bersama atau token pribadimu.</p>
+              <p class="lead">Semua email ke alias apa pun di <span class="mono" id="lead-domain">@example.com</span> terkumpul di sini. Masukkan kode akses bersama atau token pribadimu.</p>
               <label for="token">Kode akses atau token</label>
               <div class="token-field">
                 <input id="token" type="password" autocomplete="current-password" required
@@ -97,7 +97,7 @@
               </div>
               <div id="filter-row" class="filter-row hidden">
                 <label for="receiver">Alamat alias persis</label>
-                <input id="receiver" type="search" placeholder="mis. github@example.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <input id="receiver" type="search" placeholder="mis. github@example.com" data-domain-placeholder="github" autocomplete="off" autocapitalize="off" spellcheck="false">
               </div>
             </div>
           </form>
@@ -227,6 +227,20 @@
           <input id="auto" type="checkbox" checked>
           <span>Muat ulang otomatis tiap 20 detik<small>Berhenti sendiri saat tab tidak terlihat.</small></span>
         </label>
+      </fieldset>
+
+
+      <fieldset id="banner-view" class="group admin hidden">
+        <legend>Banner personal</legend>
+        <p class="muted">Gambar 1600×400 (rasio 4:1), WebP/PNG/JPG maks 512 KB. Tersimpan di database, langsung tampil tanpa deploy ulang.</p>
+        <label> Berkas banner
+          <input id="banner-file" type="file" accept="image/webp,image/png,image/jpeg">
+        </label>
+        <div class="row-actions">
+          <button id="banner-upload" class="btn btn-strong" type="button">Pasang banner</button>
+          <button id="banner-remove" class="btn btn-danger" type="button">Hapus banner</button>
+        </div>
+        <p id="banner-status" class="muted" role="status"></p>
       </fieldset>
 
       <fieldset id="admin-view" class="group admin hidden">

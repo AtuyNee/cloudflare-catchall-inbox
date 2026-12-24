@@ -459,6 +459,47 @@ const openApi = {
   },
 };
 
+
+// Banner personal pemilik, disimpan di D1 supaya bisa diganti dari menu admin
+// tanpa menyentuh kode atau deploy ulang. Berkas statis public/banner.webp
+// tetap didukung sebagai cadangan bila baris settings kosong.
+const BANNER_MAX_BYTES = 512 * 1024;
+async function serveBanner(env) {
+  try {
+    const row = await env.DB.prepare("SELECT value, mime_type FROM settings WHERE key = 'banner'").first();
+    if (row?.value) {
+      const bytes = Uint8Array.from(atob(row.value), c => c.charCodeAt(0));
+      return new Response(bytes, { headers: {
+        'content-type': row.mime_type || 'image/webp',
+        'cache-control': 'public, max-age=300',
+        'x-content-type-options': 'nosniff',
+      }});
+    }
+  } catch { /* tabel settings belum ada di instans lama: jatuh ke aset statis */ }
+  return null;
+}
+async function setBanner(request, env, auth) {
+  if (!hasScope(auth, 'admin')) return err(403, 'forbidden', 'Admin scope required');
+  if (request.method === 'DELETE') {
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'banner'").run();
+    await audit(env, request, auth, 'banner.delete', 'settings', 'banner');
+    return json({ ok: true });
+  }
+  const body = await request.json().catch(() => null);
+  const mime = String(body?.mime_type || '');
+  const data = String(body?.data_base64 || '');
+  if (!/^image\/(webp|png|jpeg)$/.test(mime)) return err(400, 'bad_mime', 'Banner must be WebP, PNG, or JPEG');
+  if (!data || data.length > Math.ceil(BANNER_MAX_BYTES * 4 / 3) + 4) return err(413, 'too_large', 'Banner must be at most 512 KB; compress it to WebP 1600x400 first');
+  let bytes;
+  try { bytes = atob(data); } catch { return err(400, 'bad_base64', 'data_base64 is not valid base64'); }
+  if (bytes.length > BANNER_MAX_BYTES) return err(413, 'too_large', 'Banner must be at most 512 KB');
+  await env.DB.prepare(`INSERT INTO settings (key, value, mime_type, updated_at) VALUES ('banner', ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, mime_type = excluded.mime_type, updated_at = excluded.updated_at`)
+    .bind(data, mime).run();
+  await audit(env, request, auth, 'banner.set', 'settings', 'banner', { mime_type: mime, bytes: bytes.length });
+  return json({ ok: true, bytes: bytes.length });
+}
+
 async function api(request, env) {
   const url = new URL(request.url);
   if (url.pathname === '/api/health') return json({ ok: true, service: 'cloudflare-catchall-inbox', mail_domain: env.MAIL_DOMAIN || 'example.com', time: nowIso() });
@@ -477,6 +518,7 @@ async function api(request, env) {
     });
   }
   if (url.pathname === '/api/send' && request.method === 'POST') return sendEmail(request, env, auth);
+  if (url.pathname === '/api/banner' && (request.method === 'POST' || request.method === 'DELETE')) return setBanner(request, env, auth);
   if (url.pathname === '/api/sent' && request.method === 'GET') {
     if (!hasScope(auth, 'read') && !hasScope(auth, 'send')) return err(403, 'forbidden', 'Read or send scope required');
     return listSent(request, env, auth);
@@ -608,6 +650,10 @@ export async function handleEmail(message, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/banner.webp' || url.pathname === '/banner.png' || url.pathname === '/banner.jpg') {
+      const banner = await serveBanner(env).catch(() => null);
+      if (banner) return banner;
+    }
     if (url.pathname.startsWith('/api/')) {
       try { return await api(request, env); }
       catch (e) { console.error(e); return err(500, 'internal_error', 'Internal server error'); }

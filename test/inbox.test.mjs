@@ -63,3 +63,17 @@ test('sender comes from the From header, envelope bounce stored separately', asy
   assert.equal(DB.emails[0].sender,'sender@example.com');
   assert.equal(JSON.parse(DB.emails[0].headers_json)['envelope-from'],'0106abc@rsend.example.com');
 });
+
+test('banner upload, serve, delete; read token cannot set it', async () => {
+  const {env,call}=await setup();
+  const png = Buffer.from([0x89,0x50,0x4e,0x47]).toString('base64');
+  assert.equal((await call('/api/banner',undefined,{method:'POST',body:JSON.stringify({mime_type:'image/png',data_base64:png})})).status,200);
+  const served = await worker.fetch(new Request('https://inbox.example/banner.webp'), env);
+  assert.equal(served.status,200);
+  assert.equal(served.headers.get('content-type'),'image/png');
+  assert.deepEqual([...new Uint8Array(await served.arrayBuffer())],[0x89,0x50,0x4e,0x47]);
+  const created=await (await call('/api/tokens',undefined,{method:'POST',body:JSON.stringify({name:'R',scopes:['read']})})).json();
+  assert.equal((await call('/api/banner',created.token,{method:'POST',body:JSON.stringify({mime_type:'image/png',data_base64:png})})).status,403);
+  assert.equal((await call('/api/banner',undefined,{method:'POST',body:JSON.stringify({mime_type:'text/html',data_base64:png})})).status,400);
+  assert.equal((await call('/api/banner',undefined,{method:'DELETE'})).status,200);
+});

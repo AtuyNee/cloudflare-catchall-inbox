@@ -160,6 +160,34 @@ async function api(path, options = {}) {
   return data;
 }
 
+
+/* ---------- branding otomatis dari MAIL_DOMAIN ---------- */
+// Judul situs, teks pembuka, dan placeholder mengikuti domain yang
+// dikonfigurasi di server, jadi deployer tidak perlu mengedit HTML.
+function applyBranding(domain) {
+  if (!domain) return;
+  state.mailDomain = domain;
+  const dot = domain.indexOf('.');
+  const title = $('#site-title');
+  if (title) {
+    title.textContent = dot > 0 ? domain.slice(0, dot) : domain;
+    if (dot > 0) title.append(el('span', domain.slice(dot), 'tld'));
+  }
+  document.title = `Inbox - ${domain}`;
+  const lead = $('#lead-domain'); if (lead) lead.textContent = `@${domain}`;
+  document.querySelectorAll('[data-domain-placeholder]').forEach(el => {
+    el.placeholder = `mis. ${el.dataset.domainPlaceholder}@${domain}`;
+  });
+  const cd = $('#compose-domain'); if (cd) cd.textContent = `@${domain}`;
+}
+async function loadBranding() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    applyBranding(data.mail_domain);
+  } catch { /* biarkan teks bawaan */ }
+}
+
 /* ---------- masuk / keluar ---------- */
 function showLogin(message = '') {
   $('#app-view').classList.add('hidden');
@@ -174,7 +202,7 @@ async function login(token, remember) {
   state.me = data.token;
   state.sendConfigured = Boolean(data.send_configured);
   state.canSend = Boolean(data.can_send);
-  state.mailDomain = data.mail_domain || '';
+  if (data.mail_domain) applyBranding(data.mail_domain);
   if (remember) { localStorage.setItem('inbox-token', token); sessionStorage.removeItem('inbox-token'); }
   else { sessionStorage.setItem('inbox-token', token); localStorage.removeItem('inbox-token'); }
   $('#login-view').classList.add('hidden');
@@ -183,6 +211,7 @@ async function login(token, remember) {
   document.body.classList.add('in-app');
   tickClock();
   $('#admin-view').classList.toggle('hidden', !state.me.scopes.includes('admin'));
+  $('#banner-view').classList.toggle('hidden', !state.me.scopes.includes('admin'));
   $('#me-name').textContent = state.me.name;
   $('#me-scopes').textContent = state.me.scopes.join(', ');
   $('#me-send').textContent = !state.sendConfigured
@@ -202,6 +231,29 @@ function logout(message = '') {
   state.canSend = false; state.sendConfigured = false; state.folder = 'inbox'; state.sent = [];
   $('#compose').classList.add('hidden');
   showLogin(message);
+}
+
+
+/* ---------- banner personal (admin) ---------- */
+function bannerStatus(msg) { const el = $('#banner-status'); if (el) el.textContent = msg; }
+async function uploadBanner() {
+  const file = $('#banner-file')?.files?.[0];
+  if (!file) { bannerStatus('Pilih berkas gambarnya dulu.'); return; }
+  if (file.size > 512 * 1024) { bannerStatus('Berkasnya lebih dari 512 KB. Kompres dulu ke WebP 1600×400.'); return; }
+  bannerStatus('Mengunggah…');
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  try {
+    await api('/api/banner', { method: 'POST', body: JSON.stringify({ mime_type: file.type, data_base64: btoa(bin) }) });
+    bannerStatus('Banner terpasang. Muat ulang halaman untuk melihatnya.');
+  } catch (e) { bannerStatus(`Gagal: ${e.message}`); }
+}
+async function removeBanner() {
+  try {
+    await api('/api/banner', { method: 'DELETE' });
+    bannerStatus('Banner dihapus. Muat ulang halaman.');
+  } catch (e) { bannerStatus(`Gagal: ${e.message}`); }
 }
 
 /* ---------- daftar email ---------- */
@@ -1042,6 +1094,9 @@ function tickClock() {
 setInterval(() => { if (state.me && !document.hidden) tickClock(); }, 1000);
 
 /* ---------- mulai ---------- */
+loadBranding();
+$('#banner-upload')?.addEventListener('click', uploadBanner);
+$('#banner-remove')?.addEventListener('click', removeBanner);
 $('#page-foot').textContent = `Halaman dibuka pukul ${clock(new Date())}.`;
 const visits = (Number(localStorage.getItem('inbox-visits')) || 0) + 1;
 localStorage.setItem('inbox-visits', String(visits));

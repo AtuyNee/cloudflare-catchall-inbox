@@ -61,7 +61,7 @@ Bahasa desain anime Web 1.0 UI ini didokumentasikan sebagai skill agen di [`.cla
 
 ## 🎨 Jadikan milikmu: banner
 
-Taruh `banner.webp` (1600x400, 4:1) ke `public/` dan ia muncul di bingkai header. Tanpa berkas itu, slotnya menghapus dirinya sendiri dan header hanya berisi judul situs. Ganti judul situs di `public/index.html` menjadi domainmu sendiri.
+Tidak perlu mengedit kode. Judul situs, teks pembuka, dan placeholder otomatis mengikuti `MAIL_DOMAIN`-mu. Untuk banner, masuk dengan kode aksesmu, buka menu pengaturan, lalu unggah gambar (1600×400, 4:1, WebP/PNG/JPG, maks 512 KB) di bagian **Banner personal** — tersimpan di D1 dan langsung tampil tanpa deploy ulang. Menghapusnya juga satu klik di tempat yang sama. (Berkas statis `public/banner.webp` tetap didukung sebagai cadangan.) Tanpa banner, slotnya menghapus dirinya sendiri dan header hanya berisi judul situs.
 
 ## 🏗️ Arsitektur
 

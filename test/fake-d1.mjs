@@ -1,10 +1,11 @@
 export class FakeD1 {
-  constructor() { this.tokens=[]; this.emails=[]; this.attachments=[]; this.audit=[]; this.sent=[]; }
+  constructor() { this.tokens=[]; this.emails=[]; this.attachments=[]; this.audit=[]; this.sent=[]; this.settings={}; }
   prepare(sql) {
     const db=this; let binds=[];
     const stmt={
       bind(...args){binds=args;return stmt;},
       async first(){
+        if(sql.includes('FROM settings')) return db.settings.banner||null;
         if(sql.includes('FROM api_tokens WHERE token_hash')) return db.tokens.find(t=>t.token_hash===binds[0])||null;
         if(sql.includes('COUNT(*)') && sql.includes('FROM sent_emails')) return {n:db.sent.filter(s=>s.token_id===binds[0]&&s.created_at>=binds[1]).length};
         if(sql.includes('FROM sent_emails WHERE id')) return db.sent.find(s=>s.id===binds[0])||null;
@@ -39,6 +40,8 @@ export class FakeD1 {
         else if(sql.startsWith('INSERT INTO attachments')) db.attachments.push({id:binds[0],email_id:binds[1],filename:binds[2],mime_type:binds[3],size:binds[4],disposition:binds[5],content_id:binds[6],r2_key:binds[7]});
         else if(sql.startsWith('INSERT INTO audit_log')) db.audit.push({id:binds[0],actor_token_id:binds[1],actor_name:binds[2],action:binds[3],target_type:binds[4],target_id:binds[5],detail_json:binds[6]});
         else if(sql.startsWith('INSERT INTO sent_emails')) db.sent.push({id:binds[0],provider:binds[1],provider_id:binds[2],from_addr:binds[3],to_addrs:binds[4],subject:binds[5],body_text:binds[6],in_reply_to:binds[7],refs:binds[8],token_id:binds[9],token_name:binds[10],status:binds[11],created_at:binds[12]});
+        else if(sql.startsWith('INSERT INTO settings')) db.settings.banner={value:binds[0],mime_type:binds[1]};
+        else if(sql.startsWith('DELETE FROM settings')) delete db.settings.banner;
         else if(sql.startsWith('CREATE TABLE')||sql.startsWith('CREATE INDEX')) {}
         else if(sql.startsWith('DELETE FROM attachments WHERE email_id IN')) {}
         else if(sql.startsWith('DELETE FROM attachments WHERE email_id')) db.attachments=db.attachments.filter(a=>a.email_id!==binds[0]);

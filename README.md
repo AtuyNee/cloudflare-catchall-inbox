@@ -61,7 +61,7 @@ The Web 1.0 anime design language of this UI is documented as an agent skill at 
 
 ## 🎨 Make it yours: banner
 
-Drop a `banner.webp` (1600x400, 4:1) into `public/` and it appears in the header frame. Without the file, the slot removes itself and the header is just the site title. Change the site title in `public/index.html` to your own domain.
+No code edits needed. The site title, intro text, and placeholders follow your `MAIL_DOMAIN` automatically. For the banner, log in with your access code, open the settings menu, and upload an image (1600x400, 4:1, WebP/PNG/JPG, max 512 KB) under **Banner personal** — it is stored in D1 and appears immediately, no redeploy. Removing it is one click in the same place. (Dropping a static `public/banner.webp` file still works as a fallback.) Without a banner, the slot removes itself and the header is just the site title.
 
 ## 🏗️ Architecture
 

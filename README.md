@@ -19,13 +19,13 @@
 ![Email Routing](https://img.shields.io/badge/Email-Routing-315EFB?style=flat-square)
 ![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=node.js&logoColor=white)
 
-<img src="docs/preview-desktop.jpg" alt="Catch-all Inbox desktop preview with synthetic example data" width="920">
+<img src="docs/preview-desktop.en.jpg" alt="Catch-all Inbox desktop preview with synthetic example data" width="920">
 
-<sub>Synthetic preview with example data. No real email is shown. The banner is the maintainer's personal one — yours is a drop-in file, see below.</sub>
+<sub>Synthetic preview with example data. No real email is shown. The banner is the maintainer's personal one — you can upload your own from Settings, see below.</sub>
 
 <p>
-<img src="docs/preview-mobile.jpg" alt="Catch-all Inbox mobile preview with synthetic example data" width="300">
-<img src="docs/preview-desktop-dark.jpg" alt="Catch-all Inbox dark mode preview with synthetic example data" width="560">
+<img src="docs/preview-mobile.en.jpg" alt="Catch-all Inbox mobile preview with synthetic example data" width="300">
+<img src="docs/preview-desktop-dark.en.jpg" alt="Catch-all Inbox dark mode preview with synthetic example data" width="560">
 </p>
 
 </div>
@@ -40,7 +40,7 @@ Use a different address for every service — `github@example.com`, `shop@exampl
 ## ✨ Features
 
 - **Catch-all receiving** through Cloudflare Email Routing and a Worker `email()` handler.
-- **Web inbox** served as static assets from the same Worker, styled as a Web 1.0 anime community site (bordered modules, page margins, flat colors, a mascot, digit counters, 88x31 badges): search, alias filter tabs, one-tap OTP copy from the list, auto-refresh that preserves your place, full-screen mobile detail, dark mode, keyboard shortcuts, token management. UI language is Indonesian.
+- **Web inbox** served as static assets from the same Worker, styled as a Web 1.0 anime community site (bordered modules, page margins, flat colors, a mascot, digit counters, 88x31 badges): search, alias filter tabs, one-tap OTP copy from the list, auto-refresh that preserves your place, full-screen mobile detail, dark mode, keyboard shortcuts, token management. UI language is English by default, with an Indonesian toggle (Indonesian is selected automatically when the browser language is Indonesian).
 - **Safer HTML rendering**: email HTML is shown in a sandboxed iframe without scripts; images are shown by default with a per-email hide-images toggle.
 - **Optional sending & replying** through a provider API (Resend today): compose, one-click reply with threading headers, Sent folder in D1, `send` scope with alias limits and rate limits. Off until you install the generic `MAIL_SEND_API_KEY` secret.
 - **JSON API + OpenAPI** for listing, searching, waiting for, reading, deleting, and (when enabled) sending email.
@@ -61,7 +61,7 @@ The Web 1.0 anime design language of this UI is documented as an agent skill at 
 
 ## 🎨 Make it yours: banner
 
-No code edits needed. The site title, intro text, and placeholders follow your `MAIL_DOMAIN` automatically. For the banner, log in with your access code, open the settings menu, and upload an image (1600x400, 4:1, WebP/PNG/JPG, max 512 KB) under **Banner personal** — it is stored in D1 and appears immediately, no redeploy. Removing it is one click in the same place. (Dropping a static `public/banner.webp` file still works as a fallback.) Without a banner, the slot removes itself and the header is just the site title.
+No code edits needed. The site title, intro text, and placeholders follow your `MAIL_DOMAIN` automatically. For the banner, log in with your access code, open the settings menu, and upload an image (1600x400, 4:1, WebP/PNG/JPG, max 512 KB) under **Personal banner** — it is stored in D1 and appears immediately, no redeploy. Removing it is one click in the same place. (Dropping a static `public/banner.webp` file still works as a fallback.) Without a banner, the slot removes itself and the header is just the site title.
 
 ## 🏗️ Architecture
 
@@ -217,7 +217,7 @@ Only attachments received after R2 is enabled will have downloadable contents.
 
 ## ✉️ Sending & replying (optional)
 
-Receiving works out of the box. **Sending is opt-in**: connect an email-sending provider and the inbox becomes two-way — a **[tulis]** (compose) button, a **[balas]** (reply) button on every email with recipient/subject/sender pre-filled and proper threading headers, and a **Terkirim** (Sent) folder stored in D1. Replies to your sent mail land back in the same catch-all inbox.
+Receiving works out of the box. **Sending is opt-in**: connect an email-sending provider and the inbox becomes two-way — a **[write]** button, a **[reply]** button on every email with recipient/subject/sender pre-filled and proper threading headers, and a **Sent** folder stored in D1. Replies to your sent mail land back in the same catch-all inbox.
 
 The provider is selected with the `MAIL_SEND_PROVIDER` variable and its API key lives in one **generic** Worker secret, `MAIL_SEND_API_KEY`, so the secret name is not tied to a single service. Currently implemented: **Resend**. If `MAIL_SEND_PROVIDER` names a provider without an adapter yet, sending stays off and the API answers `503 send_provider_unsupported` instead of failing silently.
 
@@ -272,7 +272,7 @@ Check the configuration through the API:
 curl -H "Authorization: Bearer $INBOX_CODE" "$INBOX_URL/api/me"
 ```
 
-You should see `"send_configured": true`, `"can_send": true` (for a token with the `send` or `admin` scope), and `"send_provider": "resend"`. Then reload the web inbox: the **[tulis]** button, **Terkirim** tab, and **[balas]** button appear.
+You should see `"send_configured": true`, `"can_send": true` (for a token with the `send` or `admin` scope), and `"send_provider": "resend"`. Then reload the web inbox: the **[write]** button, **Sent** tab, and **[reply]** button appear.
 
 Send the first test **to an alias on your own domain** (for example `tes@example.com`) from the compose form, then confirm it shows up in both the Sent folder and the inbox, with DKIM/SPF/DMARC passing in the received headers.
 

@@ -178,7 +178,9 @@ const STRINGS = {
     mascotNoMatch: 'Nothing matches. Try another keyword, Mikan will look again.',
     mascotEmpty: 'The box is still empty. Mikan is waiting for its first letter~',
     mascotNewOtp: '{n} new letters, {k} with a code. Tap a code in the list to copy it right away ♡',
+    mascotNewOtpOne: '1 new letter with a code. Tap the code in the list to copy it right away ♡',
     mascotUnread: '{n} unread letters, nyaa.',
+    mascotUnreadOne: '1 unread letter, nyaa.',
     mascotAutoOff: 'All read. Auto-reload is off, so hit [refresh] while waiting for mail.',
     mascotAllRead: 'All read. Mikan peeks into the box again every 20 seconds.',
     mascotLoadFail: 'The mailbox could not be opened yet. Try again in a moment.',
@@ -416,7 +418,9 @@ const STRINGS = {
     mascotNoMatch: 'Nggak ketemu yang cocok. Coba kata kunci lain, Mikan bantu cari lagi.',
     mascotEmpty: 'Kotak masih kosong. Mikan tunggu surat pertamanya~',
     mascotNewOtp: 'Ada {n} surat baru, {k} berisi kode. Ketuk kodenya di daftar untuk langsung menyalin ♡',
+    mascotNewOtpOne: 'Ada 1 surat baru berisi kode. Ketuk kodenya di daftar untuk langsung menyalin ♡',
     mascotUnread: 'Ada {n} surat belum dibaca, nyaa.',
+    mascotUnreadOne: 'Ada 1 surat belum dibaca, nyaa.',
     mascotAutoOff: 'Semua sudah dibaca. Muat ulang otomatis lagi mati, jadi klik [muat ulang] kalau menunggu surat.',
     mascotAllRead: 'Semua sudah dibaca. Mikan intip kotaknya lagi tiap 20 detik.',
     mascotLoadFail: 'Kotak suratnya belum bisa dibuka. Coba lagi sebentar ya.',
@@ -859,8 +863,8 @@ function renderStats() {
 
   const filtered = $('#search').value.trim() || $('#receiver').value.trim();
   if (!emails.length) mascotSay(filtered ? t('mascotNoMatch') : t('mascotEmpty'));
-  else if (unreadOtp) mascotSay(t('mascotNewOtp', { n: unread.length, k: unreadOtp }));
-  else if (unread.length) mascotSay(t('mascotUnread', { n: unread.length }));
+  else if (unreadOtp) mascotSay(unread.length === 1 ? t('mascotNewOtpOne') : t('mascotNewOtp', { n: unread.length, k: unreadOtp }));
+  else if (unread.length) mascotSay(unread.length === 1 ? t('mascotUnreadOne') : t('mascotUnread', { n: unread.length }));
   else if (!$('#auto').checked) mascotSay(t('mascotAutoOff'));
   else mascotSay(t('mascotAllRead'));
 }
